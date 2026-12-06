@@ -22,7 +22,6 @@ class CalendarScreen extends StatefulWidget {
     required this.onRefresh,
     this.loading = false,
     this.error,
-    this.offline = false,
     this.selectionMode = false,
     this.selectedIds = const <int>{},
     this.onToggleSelect,
@@ -35,9 +34,6 @@ class CalendarScreen extends StatefulWidget {
   final Future<void> Function() onRefresh;
   final bool loading;
   final String? error;
-
-  /// 是否展示的是本地缓存（断网时的提示）
-  final bool offline;
 
   /// 多选模式：点击卡片切换选中，点击不进入编辑
   final bool selectionMode;
@@ -105,8 +101,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          if (widget.offline || widget.error != null)
-            SliverToBoxAdapter(child: _Banner(error: widget.error, offline: widget.offline)),
+          if (widget.error != null)
+            SliverToBoxAdapter(child: _Banner(error: widget.error)),
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -331,18 +327,16 @@ class _ViewSwitcher extends StatelessWidget {
 }
 
 class _Banner extends StatelessWidget {
-  const _Banner({this.error, this.offline = false});
+  const _Banner({this.error});
 
   final String? error;
-  final bool offline;
 
   @override
   Widget build(BuildContext context) {
-    final isError = error != null;
-    final color = isError ? const Color(0xFF991B1B) : const Color(0xFF92400E);
-    final background = isError ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB);
-    final border = isError ? const Color(0xFFFECACA) : const Color(0xFFFDE68A);
-    final message = isError ? error! : '当前显示的是本地缓存，联网后下拉可同步最新日程';
+    const color = Color(0xFF991B1B);
+    const background = Color(0xFFFEF2F2);
+    const border = Color(0xFFFECACA);
+    final message = error!;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -354,10 +348,10 @@ class _Banner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(isError ? Icons.error_outline : Icons.cloud_off, size: 16, color: color),
+          const Icon(Icons.error_outline, size: 16, color: color),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(message, style: TextStyle(fontSize: 12, color: color)),
+            child: Text(message, style: const TextStyle(fontSize: 12, color: color)),
           ),
         ],
       ),

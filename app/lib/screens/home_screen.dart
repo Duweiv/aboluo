@@ -1,43 +1,31 @@
 import 'package:flutter/material.dart';
 
 import '../models/schedule.dart';
-import '../services/api_client.dart';
-import '../services/cache_service.dart';
 import '../services/export_service.dart';
+import '../services/ics_builder.dart';
+import '../services/local_schedule_store.dart';
+import '../services/local_settings_store.dart';
 import '../services/notification_service.dart';
 import '../services/settings_service.dart';
-import '../screens/calendar_screen.dart';
-import '../screens/extract_screen.dart';
-import '../screens/settings_screen.dart';
+import 'calendar_screen.dart';
+import 'extract_screen.dart';
+import 'settings_screen.dart';
 import '../widgets/schedule_form_sheet.dart';
 
-/// 主页面：底部三个 Tab（日历 / 提取 / 设置），统一持有数据与刷新逻辑。
+/// 主页：日历 / 提取 / 设置 三个页签，数据全部来自本地存储。
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({
-    super.key,
-    required this.api,
-    required this.baseUrl,
-    required this.onBaseUrlChanged,
-    required this.onOwnerKeyChanged,
-  });
-
-  final ApiClient api;
-  final String baseUrl;
-  final ValueChanged<String> onBaseUrlChanged;
-
-  /// 空间码变更回调（设置页改完同步到 ApiClient）
-  final ValueChanged<String> onOwnerKeyChanged;
+  const HomeScreen({super.key});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _index = 0;
+  final LocalScheduleStore _store = LocalScheduleStore();
 
+  int _index = 0;
   List<Schedule> _schedules = const [];
   bool _loading = true;
-  bool _offline = false;
   String? _error;
 
   // 多选批量删除的状态放在这里：AppBar 的「已选 N 项 / 删除」和日历列表必须共用同一份，
@@ -45,7 +33,6 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _selectionMode = false;
   Set<int> _selectedIds = <int>{};
 
-  ServerMeta? _meta;
   bool _notifyEnabled = true;
   int _defaultRemind = 15;
 
@@ -57,57 +44,49 @@ class _HomeScreenState extends State<HomeScreen> {
     _bootstrap();
   }
 
-  /// 启动流程：先读缓存做首屏渲染，再拉服务端数据（失败则保留缓存并提示离线）
+  /// 启动流程：读取本地日程与通知偏好
   Future<void> _bootstrap() async {
-    final cached = await CacheService.load();
+    final schedules = await _store.getAll();
     final enabled = await SettingsService.loadNotifyEnabled();
     final remind = await SettingsService.loadDefaultRemind();
-    if (mounted) {
-      setState(() {
-        _schedules = cached.isNotEmpty ? cached : _schedules;
-        _notifyEnabled = enabled;
-        _defaultRemind = remind;
-        _loading = cached.isEmpty;
-      });
+    if (!mounted) return;
+    setState(() {
+      _schedules = schedules.toList();
+      _notifyEnabled = enabled;
+      _defaultRemind = remind;
+      _loading = false;
+    });
+    if (_notifyEnabled) {
+      await NotificationService.instance.syncAll(_schedules);
     }
-    await _load();
   }
 
+  /// 重新从本地库读取（新建/编辑/删除/导入后调用）
   Future<void> _load() async {
     if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
-      _offline = false;
     });
 
     try {
-      final page = await widget.api.listSchedules(limit: 2000);
-      final meta = await widget.api.meta();
-      await CacheService.save(page.items);
-
+      final schedules = await _store.getAll(forceReload: true);
       if (_notifyEnabled) {
         // 全量重排提醒：逻辑简单，且不会出现"改了时间但提醒没更新"的问题
-        await NotificationService.instance.syncAll(page.items);
+        await NotificationService.instance.syncAll(schedules);
       }
-
       if (!mounted) return;
       setState(() {
-        _schedules = page.items;
-        _meta = meta;
+        _schedules = schedules.toList();
         _loading = false;
-        // 服务端数据变了（别处删过），把已经不存在 id 从选中集合里摘掉，
-        // 避免"已选 3 项"里其实有 2 条早就没了
-        final validIds = page.items.map((item) => item.id).toSet();
+        // 数据变了（导入后被删过），把已经不存在 id 从选中集合里摘掉
+        final validIds = schedules.map((item) => item.id).toSet();
         _selectedIds = _selectedIds.where(validIds.contains).toSet();
       });
-    } on ApiException catch (error) {
-      final cached = await CacheService.load();
+    } on FormatException catch (error) {
       if (!mounted) return;
       setState(() {
         _error = error.message;
-        _offline = _schedules.isNotEmpty || cached.isNotEmpty;
-        if (cached.isNotEmpty) _schedules = cached;
         _loading = false;
       });
     }
@@ -116,7 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openForm({Schedule? schedule, DateTime? start, DateTime? end}) async {
     final saved = await ScheduleFormSheet.show(
       context,
-      api: widget.api,
+      store: _store,
       schedule: schedule,
       defaultStart: start,
       defaultEnd: end,
@@ -131,17 +110,18 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 单条增删改之后重新排一次通知
   Future<void> _syncNotifications() async {
     if (!_notifyEnabled) return;
-    final page = await widget.api.listSchedules(limit: 2000);
-    await NotificationService.instance.syncAll(page.items);
+    final schedules = await _store.getAll(forceReload: true);
+    await NotificationService.instance.syncAll(schedules.toList());
   }
 
   Future<void> _exportIcs() async {
     try {
-      final bytes = await widget.api.exportIcs();
+      final schedules = await _store.getAll();
+      final bytes = buildCalendarBytes(schedules.toList());
       await ExportService.exportAndShare(bytes);
       if (!mounted) return;
       _snack('已导出 ${bytes.length ~/ 1024} KB 的 ICS 文件');
-    } on ApiException catch (error) {
+    } on FormatException catch (error) {
       if (!mounted) return;
       _snack(error.message);
     }
@@ -212,8 +192,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (confirmed != true || !mounted) return;
 
     try {
-      final deleted = await widget.api.bulkDelete(ids);
-      if (!mounted) return;
+      final deleted = await _store.bulkDelete(ids);
       // 先退出选择模式再刷新：删除后列表会变短，停留在选择模式容易让人误以为没删掉
       setState(() {
         _selectionMode = false;
@@ -221,9 +200,8 @@ class _HomeScreenState extends State<HomeScreen> {
       });
       await _load();
       await _syncNotifications();
-      // 以后端返回的条数为准：部分 id 可能已被其他端删掉，实际删除数会小于勾选数
       _snack('已删除 $deleted 条');
-    } on ApiException catch (error) {
+    } on FormatException catch (error) {
       if (!mounted) return;
       _snack(error.message);
     }
@@ -263,11 +241,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: const Icon(Icons.checklist),
                     tooltip: '批量选择',
                   ),
-                IconButton(
-                  onPressed: _loading ? null : _load,
-                  icon: const Icon(Icons.refresh),
-                  tooltip: '刷新',
-                ),
+                if (_index == 0)
+                  IconButton(
+                    onPressed: _loading ? null : _load,
+                    icon: const Icon(Icons.refresh),
+                    tooltip: '刷新',
+                  ),
                 PopupMenuButton<String>(
                   onSelected: (value) {
                     if (value == 'export') _exportIcs();
@@ -303,7 +282,6 @@ class _HomeScreenState extends State<HomeScreen> {
             schedules: _schedules,
             loading: _loading,
             error: _error,
-            offline: _offline,
             onRefresh: _load,
             onEdit: (schedule) => _openForm(schedule: schedule),
             // 多选状态上提到这里，日历页只负责展示与转发点击
@@ -314,18 +292,12 @@ class _HomeScreenState extends State<HomeScreen> {
             onClearSelection: () => setState(() => _selectedIds = <int>{}),
           ),
           ExtractScreen(
-            api: widget.api,
-            llmEnabled: _meta?.llmEnabled ?? false,
+            store: _store,
+            termStartLoader: LocalSettingsStore.loadTermStart,
             onSaved: _load,
           ),
           SettingsScreen(
-            api: widget.api,
-            baseUrl: widget.baseUrl,
-            onBaseUrlChanged: widget.onBaseUrlChanged,
-            onOwnerKeyChanged: widget.onOwnerKeyChanged,
             scheduleCount: _schedules.length,
-            llmEnabled: _meta?.llmEnabled ?? false,
-            version: _meta?.version ?? '',
             onDataChanged: _load,
           ),
         ],

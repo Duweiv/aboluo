@@ -1,37 +1,26 @@
 import 'package:flutter/material.dart';
 
-import '../services/api_client.dart';
-import '../services/cache_service.dart';
+import '../services/ics_builder.dart';
 import '../services/export_service.dart';
+import '../services/local_schedule_store.dart';
+import '../services/local_settings_store.dart';
 import '../services/notification_service.dart';
 import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/constants.dart';
 import '../utils/formatters.dart';
 
-/// 设置页：后端地址、通知、默认提醒、ICS 导出、缓存。
+/// 设置页：学期设置（第 1 周周一、节次时间对照）、通知、ICS 导出、本地数据。
+///
+/// 纯离线版：所有数据都在本机，不再有后端地址与空间码。
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
-    required this.api,
-    required this.baseUrl,
-    required this.onBaseUrlChanged,
-    required this.onOwnerKeyChanged,
     required this.scheduleCount,
-    this.llmEnabled = false,
-    this.version = '',
     this.onDataChanged,
   });
 
-  final ApiClient api;
-  final String baseUrl;
-  final ValueChanged<String> onBaseUrlChanged;
-
-  /// 空间码变更回调：多人共用后端时用它区分数据归属
-  final ValueChanged<String> onOwnerKeyChanged;
   final int scheduleCount;
-  final bool llmEnabled;
-  final String version;
   final Future<void> Function()? onDataChanged;
 
   @override
@@ -39,68 +28,45 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  late final TextEditingController _urlController;
-  late final TextEditingController _ownerKeyController;
-
-  bool _testing = false;
-  String? _testMessage;
-  bool _testOk = false;
-
   bool _notifyEnabled = true;
   int _defaultRemind = 15;
-  DateTime? _syncedAt;
 
-  bool _exporting = false;
-  bool _savingUrl = false;
-  bool _savingOwner = false;
-
-  /// 第 1 周起始日期（后端保存）；null 表示未配置，此时周次一律显示【待确认】
+  /// 第 1 周起始日期；null 表示未配置，此时周次一律显示【待确认】
   DateTime? _termStart;
   bool _savingTerm = false;
+
+  /// 节次时间对照表（每行一条，如 `3-4 10:00-11:40`）
+  List<PeriodMapEntry> _periodMap = const [];
+  bool _savingPeriod = false;
 
   @override
   void initState() {
     super.initState();
-    _urlController = TextEditingController(text: widget.baseUrl);
-    _ownerKeyController = TextEditingController();
     _loadPreferences();
-    _loadOwnerKey();
     _loadTermStart();
+    _loadPeriodMap();
   }
 
-  /// 读取本机保存的空间码（为空表示 default 空间）
-  Future<void> _loadOwnerKey() async {
-    final saved = await SettingsService.loadOwnerKey();
+  Future<void> _loadPreferences() async {
+    final enabled = await SettingsService.loadNotifyEnabled();
+    final remind = await SettingsService.loadDefaultRemind();
     if (!mounted) return;
-    _ownerKeyController.text = saved;
+    setState(() {
+      _notifyEnabled = enabled;
+      _defaultRemind = remind;
+    });
   }
 
-  /// 保存空间码：切完必须重新拉数据，否则看到的还是上一个空间的日程
-  Future<void> _saveOwnerKey() async {
-    final raw = _ownerKeyController.text.trim();
-    if (raw.isNotEmpty && !RegExp(r'^[A-Za-z0-9_-]{4,64}$').hasMatch(raw)) {
-      _snack('空间码格式不对：只允许 4-64 位字母、数字、下划线或连字符');
-      return;
-    }
-    setState(() => _savingOwner = true);
-    await SettingsService.saveOwnerKey(raw);
-    if (!mounted) return;
-    setState(() => _savingOwner = false);
-    widget.onOwnerKeyChanged(raw);
-    widget.api.ownerKey = raw;
-    _snack(raw.isEmpty ? '已切回默认空间（不带头）' : '空间码已保存，正在刷新数据');
-    await widget.onDataChanged?.call();
-  }
-
-  /// 读取"第 1 周起始日期"：失败不打扰用户，按"未配置"处理
   Future<void> _loadTermStart() async {
-    try {
-      final settings = await widget.api.settings();
-      if (!mounted) return;
-      setState(() => _termStart = settings.termStartDate);
-    } on ApiException {
-      // 后端离线时保持 null，界面自然显示【待确认】
-    }
+    final termStart = await LocalSettingsStore.loadTermStart();
+    if (!mounted) return;
+    setState(() => _termStart = termStart);
+  }
+
+  Future<void> _loadPeriodMap() async {
+    final entries = await LocalSettingsStore.loadPeriodMap();
+    if (!mounted) return;
+    setState(() => _periodMap = entries);
   }
 
   Future<void> _pickTermStart() async {
@@ -120,103 +86,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     setState(() => _savingTerm = true);
-    try {
-      final updated = await widget.api.updateTermStart(picked);
-      if (!mounted) return;
-      setState(() => _termStart = updated.termStartDate);
-      _snack('已保存第 1 周起始日期');
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      _snack(error.message);
-    } finally {
-      if (mounted) setState(() => _savingTerm = false);
-    }
+    await LocalSettingsStore.saveTermStart(picked);
+    if (!mounted) return;
+    setState(() {
+      _termStart = picked;
+      _savingTerm = false;
+    });
+    _snack('已保存第 1 周起始日期');
+    await widget.onDataChanged?.call();
   }
 
   Future<void> _clearTermStart() async {
     setState(() => _savingTerm = true);
-    try {
-      await widget.api.updateTermStart(null);
-      if (!mounted) return;
-      setState(() => _termStart = null);
-      _snack('已清除，周次日期将显示为【待确认】');
-    } on ApiException catch (error) {
-      if (!mounted) return;
-      _snack(error.message);
-    } finally {
-      if (mounted) setState(() => _savingTerm = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _urlController.dispose();
-    _ownerKeyController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadPreferences() async {
-    final enabled = await SettingsService.loadNotifyEnabled();
-    final remind = await SettingsService.loadDefaultRemind();
-    final syncedAt = await CacheService.syncedAt();
+    await LocalSettingsStore.saveTermStart(null);
     if (!mounted) return;
     setState(() {
-      _notifyEnabled = enabled;
-      _defaultRemind = remind;
-      _syncedAt = syncedAt;
+      _termStart = null;
+      _savingTerm = false;
     });
+    _snack('已清除，周次日期将显示为【待确认】');
   }
 
-  Future<void> _testConnection() async {
-    setState(() {
-      _testing = true;
-      _testMessage = null;
-    });
-    try {
-      final meta = await widget.api.meta();
-      final ok = await widget.api.health();
-      setState(() {
-        _testOk = ok;
-        _testMessage = ok
-            ? '连接成功：${meta.appName} v${meta.version}（${meta.llmEnabled ? '大模型已启用' : '本地规则提取'}）'
-            : '后端返回异常状态';
-      });
-    } on ApiException catch (error) {
-      setState(() {
-        _testOk = false;
-        _testMessage = error.message;
-      });
-    } finally {
-      if (mounted) setState(() => _testing = false);
-    }
-  }
+  Future<void> _addPeriodEntry() async {
+    final entry = await showDialog<PeriodMapEntry>(
+      context: context,
+      builder: (context) => const _PeriodEntryDialog(),
+    );
+    if (entry == null) return;
 
-  Future<void> _saveBaseUrl() async {
-    final raw = _urlController.text.trim();
-    if (raw.isEmpty) {
-      setState(() {
-        _testOk = false;
-        _testMessage = '请填写后端地址，例如 http://192.168.1.10:8000';
-      });
+    final next = [..._periodMap, entry];
+    final errors = LocalSettingsStore.validatePeriodEntries(next);
+    if (errors.isNotEmpty) {
+      _snack(errors.join('\n'));
       return;
     }
-    final normalized = ApiClient.normalizeBaseUrl(raw);
-    setState(() => _savingUrl = true);
-    await SettingsService.saveBaseUrl(normalized);
-    if (!mounted) return;
-    setState(() => _savingUrl = false);
-    _urlController.text = normalized;
-    widget.onBaseUrlChanged(normalized);
-    await _testConnection();
-    await _refreshData();
+    setState(() => _savingPeriod = true);
+    try {
+      await LocalSettingsStore.savePeriodMap(next);
+      if (!mounted) return;
+      setState(() => _periodMap = next);
+      _snack('节次对照已保存');
+    } on FormatException catch (error) {
+      _snack(error.message);
+    } finally {
+      if (mounted) setState(() => _savingPeriod = false);
+    }
   }
 
-  Future<void> _refreshData() async {
-    final callback = widget.onDataChanged;
-    if (callback != null) await callback();
-    final syncedAt = await CacheService.syncedAt();
-    if (!mounted) return;
-    setState(() => _syncedAt = syncedAt);
+  Future<void> _removePeriodEntry(int index) async {
+    final next = [..._periodMap]..removeAt(index);
+    setState(() => _savingPeriod = true);
+    try {
+      await LocalSettingsStore.savePeriodMap(next);
+      if (!mounted) return;
+      setState(() => _periodMap = next);
+    } on FormatException catch (error) {
+      _snack(error.message);
+    } finally {
+      if (mounted) setState(() => _savingPeriod = false);
+    }
   }
 
   Future<void> _toggleNotify(bool value) async {
@@ -235,7 +163,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!value) {
       await NotificationService.instance.cancelAll();
     } else {
-      await _refreshData();
+      await widget.onDataChanged?.call();
     }
   }
 
@@ -249,24 +177,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _snack('已发送测试通知，请查看通知栏');
   }
 
+  bool _exporting = false;
+
   Future<void> _exportIcs() async {
     setState(() => _exporting = true);
     try {
-      final bytes = await widget.api.exportIcs();
+      final store = LocalScheduleStore();
+      final schedules = await store.getAll();
+      final bytes = buildCalendarBytes(schedules.toList());
       final file = await ExportService.exportAndShare(bytes);
       if (!mounted) return;
       _snack('已导出 ${bytes.length ~/ 1024} KB：${file.path.split('/').last}');
-    } on ApiException catch (error) {
+    } on FormatException catch (error) {
       _snack(error.message);
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
   }
 
-  Future<void> _clearCache() async {
-    await CacheService.clear();
-    await _loadPreferences();
-    _snack('本地缓存已清除');
+  Future<void> _clearAllSchedules() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('清空全部日程'),
+        content: Text('确定删除本机全部 ${widget.scheduleCount} 条日程？不可恢复。'
+            '建议先「导出 ICS」备份。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('清空'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final store = LocalScheduleStore();
+    final all = await store.getAll();
+    await store.bulkDelete(all.map((item) => item.id).toList());
+    _snack('已清空全部日程');
+    await widget.onDataChanged?.call();
   }
 
   void _snack(String message) {
@@ -281,115 +232,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        _section(
-          title: '后端地址',
-          subtitle: '模拟器用 10.0.2.2，真机请填电脑的局域网 IP',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _urlController,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                  hintText: 'http://192.168.1.10:8000',
-                  prefixIcon: Icon(Icons.link, size: 18),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: _savingUrl ? null : _saveBaseUrl,
-                      icon: const Icon(Icons.save_outlined, size: 18),
-                      label: const Text('保存并测试'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _testing ? null : _testConnection,
-                      icon: _testing
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.wifi_tethering, size: 18),
-                      label: const Text('测试连接'),
-                    ),
-                  ),
-                ],
-              ),
-              if (_testMessage != null) ...[
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: _testOk ? const Color(0xFFF0FDF4) : const Color(0xFFFEF2F2),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: _testOk ? const Color(0xFFBBF7D0) : const Color(0xFFFECACA),
-                    ),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        _testOk ? Icons.check_circle_outline : Icons.error_outline,
-                        size: 15,
-                        color: _testOk ? const Color(0xFF166534) : const Color(0xFF991B1B),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _testMessage!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.5,
-                            color:
-                                _testOk ? const Color(0xFF166534) : const Color(0xFF991B1B),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        _section(
-          title: '空间码',
-          subtitle: '多人共用同一个后端时，用空间码区分"这是谁的日程"',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _ownerKeyController,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                  hintText: '留空 = 默认空间；填别人的码 = 切到对方空间',
-                  prefixIcon: Icon(Icons.key_outlined, size: 18),
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                '网页端打开「空间码」按钮即可看到同一串码，换手机/换浏览器时把它填进来就能找回自己的日程。',
-                style: TextStyle(fontSize: 12, height: 1.6, color: AppTheme.textMuted),
-              ),
-              const SizedBox(height: 10),
-              FilledButton.icon(
-                onPressed: _savingOwner ? null : _saveOwnerKey,
-                icon: const Icon(Icons.save_outlined, size: 18),
-                label: const Text('保存并刷新'),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
         _section(
           title: '学期设置',
           subtitle: '周次换算成公历日期必须有锚点；未设置时一律显示【待确认】',
@@ -438,8 +280,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 12),
         _section(
+          title: '节次时间对照',
+          subtitle: '课表 PDF 只标节次不标钟点，需要你学校提供对照（如 3-4 → 10:00-11:40）',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_periodMap.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    '尚未配置：课表解析出的时间将全部显示【待确认】，不会臆造时间',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  ),
+                ),
+              for (var index = 0; index < _periodMap.length; index++)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  leading: const Icon(Icons.schedule_outlined, size: 18),
+                  title: Text(
+                    '第 ${_periodMap[index].key} 节',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  subtitle: Text(
+                    '${_periodMap[index].start} - ${_periodMap[index].end}',
+                    style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  ),
+                  trailing: IconButton(
+                    onPressed: _savingPeriod ? null : () => _removePeriodEntry(index),
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    tooltip: '删除',
+                  ),
+                ),
+              const SizedBox(height: 4),
+              OutlinedButton.icon(
+                onPressed: _savingPeriod ? null : _addPeriodEntry,
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('添加节次对照'),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _section(
           title: '提醒通知',
-          subtitle: '依赖系统本地通知，无需后台常驻',
+          subtitle: '依赖系统本地通知，无需后台常驻、无需联网',
           child: Column(
             children: [
               SwitchListTile(
@@ -448,7 +333,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: _toggleNotify,
                 title: const Text('开启日程提醒', style: TextStyle(fontSize: 14)),
                 subtitle: const Text(
-                  '修改日程后会自动重排提醒',
+                  '新建/修改日程后会自动重排提醒',
                   style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
                 ),
               ),
@@ -489,7 +374,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 12),
         _section(
           title: '导出到系统日历',
-          subtitle: '生成标准 ICS 文件，可导入 iOS/安卓/Google 日历',
+          subtitle: '本地生成标准 ICS 文件，可导入 iOS/安卓/Google 日历',
           child: FilledButton.icon(
             onPressed: _exporting ? null : _exportIcs,
             icon: _exporting
@@ -504,33 +389,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 12),
         _section(
-          title: '本地缓存',
-          subtitle: '断网时仍可查看最近一次同步的日程',
+          title: '本地数据',
+          subtitle: '日程全部保存在本机，卸载应用前请先导出备份',
           child: Column(
             children: [
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 dense: true,
-                title: const Text('已缓存日程', style: TextStyle(fontSize: 13)),
+                title: const Text('日程总数', style: TextStyle(fontSize: 13)),
                 trailing: Text(
                   '${widget.scheduleCount} 条',
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
               ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: const Text('上次同步', style: TextStyle(fontSize: 13)),
-                trailing: Text(
-                  Formatters.updatedAt(_syncedAt),
-                  style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                ),
-              ),
               const SizedBox(height: 6),
               OutlinedButton.icon(
-                onPressed: _clearCache,
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: const Text('清除缓存'),
+                onPressed: widget.scheduleCount == 0 ? null : _clearAllSchedules,
+                icon: const Icon(Icons.delete_forever_outlined, size: 18),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFFEF4444),
+                  side: const BorderSide(color: Color(0xFFF6C6C6)),
+                ),
+                label: const Text('清空全部日程'),
               ),
             ],
           ),
@@ -538,20 +418,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 12),
         _section(
           title: '关于',
-          subtitle: '文本日程提取系统 · Flutter 客户端',
+          subtitle: '文本日程提取系统 · 纯离线版',
           child: Column(
             children: [
-              _infoRow('客户端版本', '1.0.0'),
-              _infoRow('后端版本', widget.version.isEmpty ? '未知' : 'v${widget.version}'),
-              _infoRow('提取引擎', widget.llmEnabled ? '大模型 + 规则兜底' : '本地规则引擎'),
-              _infoRow('接口地址', widget.baseUrl),
+              _infoRow('版本', '2.0.0'),
+              _infoRow('数据存储', '本机（SharedPreferences）'),
+              _infoRow('提取引擎', '本地规则引擎 + 课表 PDF 坐标解析'),
+              _infoRow('网络', '无需联网'),
             ],
           ),
         ),
         const SizedBox(height: 16),
         const Text(
-          '提示：网页端（Vue + FullCalendar）与 App 使用同一套后端接口，'
-          '两端数据实时一致；网页端提醒依赖浏览器标签页保持打开，App 端使用系统通知。',
+          '提示：本版本不再连接后端，历史版本导入的后端数据不会自动迁移；'
+          '如需从旧版迁移，可先在旧版导出 ICS，再用系统日历或分享给本应用查看。',
           style: TextStyle(fontSize: 12, color: AppTheme.textMuted, height: 1.6),
         ),
       ],
@@ -604,6 +484,103 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 新增节次对照的弹窗：节次键（3 或 3-4）+ 开始/结束时间。
+class _PeriodEntryDialog extends StatefulWidget {
+  const _PeriodEntryDialog();
+
+  @override
+  State<_PeriodEntryDialog> createState() => _PeriodEntryDialogState();
+}
+
+class _PeriodEntryDialogState extends State<_PeriodEntryDialog> {
+  final TextEditingController _keyController = TextEditingController();
+  TimeOfDay? _start;
+  TimeOfDay? _end;
+
+  @override
+  void dispose() {
+    _keyController.dispose();
+    super.dispose();
+  }
+
+  String _fmt(TimeOfDay time) =>
+      '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+
+  Future<void> _pick(bool isStart) async {
+    final initial = isStart ? _start : _end;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial ?? const TimeOfDay(hour: 8, minute: 0),
+      helpText: isStart ? '选择开始时间' : '选择结束时间',
+    );
+    if (picked == null) return;
+    setState(() {
+      if (isStart) {
+        _start = picked;
+      } else {
+        _end = picked;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('添加节次对照'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _keyController,
+            keyboardType: TextInputType.text,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: '节次',
+              hintText: '3 或 3-4',
+              helperText: '单个节次或区段，与课表里的"第3-4节"对应',
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _pick(true),
+                  child: Text(_start == null ? '开始时间' : _fmt(_start!)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _pick(false),
+                  child: Text(_end == null ? '结束时间' : _fmt(_end!)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+        FilledButton(
+          onPressed: _start == null || _end == null
+              ? null
+              : () => Navigator.pop(
+                    context,
+                    PeriodMapEntry(
+                      key: _keyController.text.trim(),
+                      start: _fmt(_start!),
+                      end: _fmt(_end!),
+                    ),
+                  ),
+          child: const Text('添加'),
+        ),
+      ],
     );
   }
 }

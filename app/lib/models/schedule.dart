@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
-/// 日程类型，取值与后端 `ScheduleType` 枚举保持一致。
+/// copyWith 的"未传参"哨兵，用于区分"不修改 notes"与"把 notes 置空"
+const Object _unset = Object();
+
+/// 日程类型，取值与原后端 `ScheduleType` 枚举保持一致。
 enum ScheduleType {
   course('course', '课程', Color(0xFF3B6CF6)),
   homework('homework', '作业', Color(0xFF10B981)),
@@ -57,6 +60,7 @@ class Schedule {
     this.remindEnabled = true,
     this.remindMinutes = 15,
     this.extractedBy,
+    this.sourceSnippet,
     this.sourceFilename,
     this.createdAt,
     this.updatedAt,
@@ -74,6 +78,9 @@ class Schedule {
 
   /// 来源：manual / llm / heuristic
   final String? extractedBy;
+
+  /// 提取时的原文片段（提取来源为文本/文件时保留，便于回溯）
+  final String? sourceSnippet;
   final String? sourceFilename;
   final DateTime? createdAt;
   final DateTime? updatedAt;
@@ -109,6 +116,7 @@ class Schedule {
       remindEnabled: json['remind_enabled'] as bool? ?? true,
       remindMinutes: (json['remind_minutes'] as num?)?.toInt() ?? 15,
       extractedBy: json['extracted_by'] as String?,
+      sourceSnippet: json['source_snippet'] as String?,
       sourceFilename: json['source_filename'] as String?,
       createdAt: json['created_at'] == null
           ? null
@@ -139,7 +147,7 @@ class Schedule {
     };
   }
 
-  /// 写入本地缓存用的完整结构（包含 id，便于离线展示）
+  /// 写入本地存储用的完整结构（包含全部字段，便于完全还原）
   Map<String, dynamic> toCacheJson() => {
         'id': id,
         'title': title,
@@ -151,7 +159,10 @@ class Schedule {
         'remind_enabled': remindEnabled,
         'remind_minutes': remindMinutes,
         'extracted_by': extractedBy,
+        'source_snippet': sourceSnippet,
         'source_filename': sourceFilename,
+        if (createdAt != null) 'created_at': formatApiTime(createdAt!),
+        if (updatedAt != null) 'updated_at': formatApiTime(updatedAt!),
       };
 
   Schedule copyWith({
@@ -161,9 +172,14 @@ class Schedule {
     DateTime? startTime,
     DateTime? endTime,
     String? location,
-    String? notes,
+    Object? notes = _unset,
     bool? remindEnabled,
     int? remindMinutes,
+    String? extractedBy,
+    String? sourceSnippet,
+    String? sourceFilename,
+    DateTime? createdAt,
+    DateTime? updatedAt,
   }) {
     return Schedule(
       id: id ?? this.id,
@@ -172,13 +188,14 @@ class Schedule {
       startTime: startTime ?? this.startTime,
       endTime: endTime ?? this.endTime,
       location: location ?? this.location,
-      notes: notes ?? this.notes,
+      notes: notes == _unset ? this.notes : notes as String?,
       remindEnabled: remindEnabled ?? this.remindEnabled,
       remindMinutes: remindMinutes ?? this.remindMinutes,
-      extractedBy: extractedBy,
-      sourceFilename: sourceFilename,
-      createdAt: createdAt,
-      updatedAt: updatedAt,
+      extractedBy: extractedBy ?? this.extractedBy,
+      sourceSnippet: sourceSnippet ?? this.sourceSnippet,
+      sourceFilename: sourceFilename ?? this.sourceFilename,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 

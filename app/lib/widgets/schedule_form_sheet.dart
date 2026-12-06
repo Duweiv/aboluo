@@ -1,26 +1,27 @@
 import 'package:flutter/material.dart';
 
 import '../models/schedule.dart';
-import '../services/api_client.dart';
+import '../services/local_schedule_store.dart';
+import '../services/schedule_validator.dart';
 import '../theme/app_theme.dart';
 import '../utils/constants.dart';
 import '../utils/formatters.dart';
 
 /// 新建 / 编辑日程的底部弹层。
 ///
-/// 保存前会调用后端的 `/api/schedules/validate`，保证 App 端与网页端
-/// 遵循同一套校验规则（时间范围、类型枚举、提醒范围等）。
+/// 保存前先跑本地校验（与原后端 `/api/schedules/validate` 同一套规则），
+/// 通过后写入本地日程库。
 class ScheduleFormSheet extends StatefulWidget {
   const ScheduleFormSheet({
     super.key,
-    required this.api,
+    required this.store,
     this.schedule,
     this.defaultStart,
     this.defaultEnd,
     this.defaultRemindMinutes = 15,
   });
 
-  final ApiClient api;
+  final LocalScheduleStore store;
   final Schedule? schedule;
   final DateTime? defaultStart;
   final DateTime? defaultEnd;
@@ -28,7 +29,7 @@ class ScheduleFormSheet extends StatefulWidget {
 
   static Future<bool?> show(
     BuildContext context, {
-    required ApiClient api,
+    required LocalScheduleStore store,
     Schedule? schedule,
     DateTime? defaultStart,
     DateTime? defaultEnd,
@@ -42,7 +43,7 @@ class ScheduleFormSheet extends StatefulWidget {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (_) => ScheduleFormSheet(
-        api: api,
+        store: store,
         schedule: schedule,
         defaultStart: defaultStart,
         defaultEnd: defaultEnd,
@@ -149,7 +150,7 @@ class _ScheduleFormSheetState extends State<ScheduleFormSheet> {
       _error = null;
     });
 
-    final payload = <String, dynamic>{
+    final report = validateSchedulePayload(<String, dynamic>{
       'title': title,
       'type': _type.value,
       'start_time': Formatters.isoDateTime(_start),
@@ -160,26 +161,53 @@ class _ScheduleFormSheetState extends State<ScheduleFormSheet> {
       'notes': _notesController.text.trim().isEmpty ? null : _notesController.text.trim(),
       'remind_enabled': _remindEnabled,
       'remind_minutes': _remindMinutes,
-    };
+    });
+
+    if (!report.ok) {
+      setState(() {
+        _error = report.errors.map((e) => e.toString()).join('\n');
+        _saving = false;
+      });
+      return;
+    }
 
     try {
-      final report = await widget.api.validateSchedule(payload);
-      if (!report.ok) {
-        setState(() {
-          _error = report.errors.map((e) => e.toString()).join('\n');
-          _saving = false;
-        });
-        return;
-      }
-      final body = filterSchedulePayload(report.normalized ?? payload);
+      final normalized = report.normalized;
+      final type = ScheduleType.fromValue(normalized['type']?.toString());
+      final start = DateTime.parse(normalized['start_time'].toString());
+      final end = DateTime.parse(normalized['end_time'].toString());
       if (_isEditing) {
-        await widget.api.updateSchedule(widget.schedule!.id, body);
+        await widget.store.update(
+          widget.schedule!.copyWith(
+            title: normalized['title'].toString(),
+            type: type,
+            startTime: start,
+            endTime: end,
+            location: normalized['location'] as String?,
+            notes: normalized['notes'] as String?,
+            remindEnabled: normalized['remind_enabled'] as bool? ?? true,
+            remindMinutes: (normalized['remind_minutes'] as num).toInt(),
+          ),
+        );
       } else {
-        await widget.api.createSchedule(body);
+        await widget.store.create(
+          Schedule(
+            id: 0, // 由存储层分配真实 id
+            title: normalized['title'].toString(),
+            type: type,
+            startTime: start,
+            endTime: end,
+            location: normalized['location'] as String?,
+            notes: normalized['notes'] as String?,
+            remindEnabled: normalized['remind_enabled'] as bool? ?? true,
+            remindMinutes: (normalized['remind_minutes'] as num).toInt(),
+            extractedBy: 'manual',
+          ),
+        );
       }
       if (!mounted) return;
       Navigator.of(context).pop(true);
-    } on ApiException catch (error) {
+    } on FormatException catch (error) {
       if (!mounted) return;
       setState(() {
         _error = error.message;
@@ -210,10 +238,10 @@ class _ScheduleFormSheetState extends State<ScheduleFormSheet> {
 
     setState(() => _saving = true);
     try {
-      await widget.api.deleteSchedule(schedule.id);
+      await widget.store.delete(schedule.id);
       if (!mounted) return;
       Navigator.of(context).pop(true);
-    } on ApiException catch (error) {
+    } on FormatException catch (error) {
       if (!mounted) return;
       setState(() {
         _error = error.message;
