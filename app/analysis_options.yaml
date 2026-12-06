@@ -1,0 +1,16 @@
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # 项目里刻意保留了较多中文注释，关闭与文档注释格式相关的噪音规则
+    public_member_api_docs: false
+    lines_longer_than_80_chars: false
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+  errors:
+    # Flutter 3.50 把 package:flutter/material.dart 迁到了 package:material_ui，
+    # 本项目为兼容 3.27~3.49 继续使用 material.dart，因此忽略这一类弃用告警。
+    deprecated_member_use: ignore

@@ -1,0 +1,40 @@
+name: schedule_extract_app
+description: 文本日程提取系统 · Flutter 安卓客户端（对接 FastAPI 后端）
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  # 代码用到了 Color.withValues / CardThemeData 等 3.27 之后才稳定的 API
+  sdk: '>=3.6.0 <4.0.0'
+  flutter: '>=3.27.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # 中文本地化（日期选择器等系统组件）
+  flutter_localizations:
+    sdk: flutter
+
+  # 网络请求：只用 http，避免引入过重的 SDK
+  http: ^1.2.2
+  # 轻量键值存储：保存后端地址、日程缓存
+  shared_preferences: ^2.3.3
+  # 本地文件选择（txt / docx / pdf）
+  # 10.x 起按 compileSdk 36 编译，与当前 Flutter 工具链一致
+  file_picker: ^10.3.3
+  # 应用私有目录，用于落地导出的 .ics 文件
+  path_provider: ^2.1.5
+  # 系统通知 + 时区库，用于提醒
+  flutter_local_notifications: ^18.0.1
+  timezone: ^0.10.0
+  # 把导出的 .ics 分享给系统日历 / 微信 / 邮箱
+  share_plus: ^10.1.2
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

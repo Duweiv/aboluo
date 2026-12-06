@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 420" width="980" height="420">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrowStart" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 10 0 L 0 5 L 10 10 z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <rect width="980" height="420" fill="#ffffff"/>
+<text x="250.0" y="68.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="9.5" fill="#64748b" text-anchor="middle" font-weight="normal">文本</text>
+<text x="250.0" y="84.5" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="9.5" fill="#64748b" text-anchor="middle" font-weight="normal">通知解析</text>
+<text x="370.0" y="68.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="9.5" fill="#64748b" text-anchor="middle" font-weight="normal">课表截图·PDF 识别</text>
+<text x="490.0" y="68.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="9.5" fill="#64748b" text-anchor="middle" font-weight="normal">自托管 </text>
+<text x="490.0" y="84.5" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="9.5" fill="#64748b" text-anchor="middle" font-weight="normal"> 数据自持</text>
+<text x="610.0" y="68.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="9.5" fill="#64748b" text-anchor="middle" font-weight="normal">本地提醒</text>
+<text x="730.0" y="68.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="9.5" fill="#64748b" text-anchor="middle" font-weight="normal">ICS 导出</text>
+<text x="850.0" y="68.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="9.5" fill="#64748b" text-anchor="middle" font-weight="normal">多人数据隔离</text>
+<line x1="190" y1="94" x2="910" y2="94" stroke="#cbd5e1" stroke-width="1"/>
+<text x="176" y="138.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="11" fill="#1f2937" text-anchor="end" font-weight="600">本系统</text>
+<rect x="196" y="118" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="250.0" y="139.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="316" y="118" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="370.0" y="139.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="436" y="118" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="490.0" y="139.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="556" y="118" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="610.0" y="139.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="676" y="118" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="730.0" y="139.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="796" y="118" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="850.0" y="139.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<text x="176" y="182.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="11" fill="#1f2937" text-anchor="end" font-weight="normal">超级课程表</text>
+<rect x="196" y="162" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="250.0" y="183.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<rect x="316" y="162" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="370.0" y="183.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="436" y="162" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="490.0" y="183.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<rect x="556" y="162" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="610.0" y="183.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="676" y="162" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="730.0" y="183.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="796" y="162" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="850.0" y="183.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<text x="176" y="226.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="11" fill="#1f2937" text-anchor="end" font-weight="normal">WakeUp 课表</text>
+<rect x="196" y="206" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="250.0" y="227.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<rect x="316" y="206" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="370.0" y="227.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="436" y="206" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="490.0" y="227.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<rect x="556" y="206" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="610.0" y="227.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="676" y="206" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="730.0" y="227.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="796" y="206" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="850.0" y="227.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<text x="176" y="270.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="11" fill="#1f2937" text-anchor="end" font-weight="normal">滴答清单</text>
+<rect x="196" y="250" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="250.0" y="271.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="316" y="250" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="370.0" y="271.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<rect x="436" y="250" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="490.0" y="271.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<rect x="556" y="250" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="610.0" y="271.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="676" y="250" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="730.0" y="271.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="796" y="250" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="850.0" y="271.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<text x="176" y="314.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="11" fill="#1f2937" text-anchor="end" font-weight="normal">飞书日历</text>
+<rect x="196" y="294" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="250.0" y="315.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="316" y="294" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="370.0" y="315.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<rect x="436" y="294" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="490.0" y="315.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<rect x="556" y="294" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="610.0" y="315.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="676" y="294" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="730.0" y="315.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="796" y="294" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="850.0" y="315.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<text x="176" y="358.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="11" fill="#1f2937" text-anchor="end" font-weight="normal">Notion 日历</text>
+<rect x="196" y="338" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="250.0" y="359.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="316" y="338" width="108" height="32" rx="6" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="370.0" y="359.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">—</text>
+<rect x="436" y="338" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="490.0" y="359.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="556" y="338" width="108" height="32" rx="6" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="610.0" y="359.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">△</text>
+<rect x="676" y="338" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="730.0" y="359.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<rect x="796" y="338" width="108" height="32" rx="6" fill="#ecfdf5" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="850.0" y="359.0" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" font-weight="normal">✓</text>
+<text x="550.0" y="394" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="10.5" fill="#64748b" text-anchor="middle" font-weight="normal">✓ 原生支持　△ 部分/间接　— 不支持</text>
+<text x="550.0" y="418" font-family="Microsoft YaHei, PingFang SC, Source Han Sans SC, sans-serif" font-size="10" fill="#64748b" text-anchor="middle" font-weight="normal">对比依据为各产品公开文档与应用商店描述（截至 2026-12），仅用于说明定位差异</text>
+</svg>
