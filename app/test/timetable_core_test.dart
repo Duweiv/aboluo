@@ -150,6 +150,96 @@ void main() {
       expect(parse.rows, hasLength(1));
       expect(parse.rows.first.location, '教学楼A301');
     });
+
+    test('页面旋转 90°（表头纵向排布）时结果与常规朝向一致', () {
+      // 把常规片段按 /Rotate 90 的显示坐标改写：x' = 800 - y，y' = x
+      List<PdfFragment> rotate90(List<PdfFragment> normal) => [
+            for (final f in normal) PdfFragment(y: f.x, x: 800 - f.y, text: f.text),
+          ];
+      final normal = <PdfFragment>[
+        ...headerRow(700),
+        PdfFragment(y: 600, x: 110, text: '高等数学'),
+        PdfFragment(y: 580, x: 105, text: '(3-4节)'),
+        PdfFragment(y: 560, x: 108, text: '1-16周/场地:教学楼A301/教师:张三/学分:4.0'),
+        PdfFragment(y: 400, x: 310, text: '大学英语'),
+        PdfFragment(y: 380, x: 305, text: '(1-2节)'),
+        PdfFragment(y: 360, x: 308, text: '2-16周/场地:文科楼B102/学分:3.0'),
+        PdfFragment(y: 750, x: 300, text: '2026-2027学年第一学期'),
+        PdfFragment(y: 100, x: 30, text: '其他课程：形势与政策(3)★崔德华(共4周)/6-9周'),
+      ];
+      final periodMap = {
+        1: ('08:00', '08:45'),
+        2: ('08:55', '09:40'),
+        3: ('10:00', '10:45'),
+        4: ('10:55', '11:40'),
+      };
+
+      final rotated = parseTimetableFragments([rotate90(normal)], periodMap);
+      final baseline = parseTimetableFragments([normal], periodMap);
+
+      expect(rotated.warnings.any((w) => w.contains('表头')), isFalse);
+      expect(rotated.rows.map((row) => row.dedupeKey()).toList(),
+          baseline.rows.map((row) => row.dedupeKey()).toList());
+      expect(rotated.rows, hasLength(3));
+
+      final math = rotated.rows.first;
+      expect(math.title, '高等数学');
+      expect(math.weekday, 1);
+      expect(math.periodStart, 3);
+      expect(math.periodEnd, 4);
+      expect(math.startTime, '10:00');
+      expect(math.endTime, '11:40');
+      expect(math.location, '教学楼A301');
+      expect(math.teacher, '张三');
+
+      final english = rotated.rows[1];
+      expect(english.title, '大学英语');
+      expect(english.weekday, 3);
+      expect(english.periodStart, 1);
+      expect(english.periodEnd, 2);
+      expect(english.location, '文科楼B102');
+    });
+
+    test('反向旋转（星期列自右向左）时星期以表头文字为准', () {
+      // 另一个旋转方向：x' = y，y' = 800 - x。星期日排在最左，正文位于表头的另一侧
+      List<PdfFragment> rotateBack(List<PdfFragment> normal) => [
+            for (final f in normal) PdfFragment(y: 800 - f.x, x: f.y, text: f.text),
+          ];
+      final normal = <PdfFragment>[
+        ...headerRow(700),
+        PdfFragment(y: 600, x: 110, text: '高等数学'),
+        PdfFragment(y: 580, x: 105, text: '(3-4节)'),
+        PdfFragment(y: 560, x: 108, text: '1-16周/场地:教学楼A301/学分:4.0'),
+        PdfFragment(y: 400, x: 310, text: '大学英语'),
+        PdfFragment(y: 380, x: 305, text: '(1-2节)'),
+        PdfFragment(y: 360, x: 308, text: '2-16周/场地:文科楼B102/学分:3.0'),
+        PdfFragment(y: 750, x: 300, text: '2026-2027学年第一学期'),
+      ];
+      final parse = parseTimetableFragments([rotateBack(normal)], {});
+      expect(parse.rows, hasLength(2));
+      final math = parse.rows.first;
+      expect(math.title, '高等数学');
+      expect(math.weekday, 1);
+      expect(math.periodStart, 3);
+      expect(math.periodEnd, 4);
+      expect(math.location, '教学楼A301');
+      final english = parse.rows[1];
+      expect(english.title, '大学英语');
+      expect(english.weekday, 3);
+      expect(english.location, '文科楼B102');
+    });
+
+    test('常规朝向的页面不会被轴归一化改动', () {
+      final pages = [
+        [
+          ...headerRow(700),
+          PdfFragment(y: 600, x: 110, text: '高等数学'),
+          PdfFragment(y: 580, x: 105, text: '(3-4节)'),
+          PdfFragment(y: 560, x: 108, text: '1-16周/场地:A301/学分:4.0'),
+        ],
+      ];
+      expect(identical(normalizeAxes(pages), pages), isTrue);
+    });
   });
 
   group('columnBounds / columnOf', () {

@@ -275,17 +275,90 @@ int columnOf(double x, List<double> bounds, int count) {
   return x >= bounds.last ? count - 1 : 0;
 }
 
+/// 表头「星期一…星期日」沿哪个方向排布：返回表头的 x 跨度与 y 跨度。
+(double, double) _headerSpread(List<PdfFragment> headers) {
+  var minX = headers.first.x, maxX = headers.first.x;
+  var minY = headers.first.y, maxY = headers.first.y;
+  for (final header in headers.skip(1)) {
+    if (header.x < minX) minX = header.x;
+    if (header.x > maxX) maxX = header.x;
+    if (header.y < minY) minY = header.y;
+    if (header.y > maxY) maxY = header.y;
+  }
+  return (maxX - minX, maxY - minY);
+}
+
+/// 轴归一化：把"表头沿纵向排布"的页面转成常规朝向。
+///
+/// 常规课表里表头沿 x 轴排开、同一行；但页面带 `/Rotate 90` 时，PDFium 返回的是
+/// **应用旋转之后**的显示坐标——表头变成 x 相同、y 递增，星期列沿 y 轴分布。
+/// 此时对调所有片段的 (x, y)，后续列聚类逻辑无需区分朝向。
+///
+/// 对调后的纵向还要定正负方向：正文（片段占多数的一侧）必须位于表头**下方**、
+/// 页面标题位于表头上方，否则"从上到下拼接"与"剔除标题行"都会失效。
+/// 因此按表头两侧的片段数量判定哪一侧是正文，正文一侧取较小的 y。
+///
+/// 未旋转的页面原样返回，行为不变。
+List<List<PdfFragment>> normalizeAxes(List<List<PdfFragment>> pages) {
+  List<PdfFragment>? headers;
+  for (final fragments in pages) {
+    final found = [
+      for (final fragment in fragments)
+        if (_labelToWeekday.containsKey(fragment.text)) fragment,
+    ];
+    if (found.length >= 2) {
+      headers = found;
+      break;
+    }
+  }
+  if (headers == null) return pages;
+
+  final (xSpread, ySpread) = _headerSpread(headers);
+  if (ySpread <= xSpread) return pages; // 常规朝向
+
+  var headerX = 0.0;
+  for (final header in headers) {
+    headerX += header.x;
+  }
+  headerX /= headers.length;
+
+  var left = 0, right = 0;
+  for (final fragments in pages) {
+    for (final fragment in fragments) {
+      if (_labelToWeekday.containsKey(fragment.text)) continue;
+      if (fragment.x > headerX) {
+        right++;
+      } else {
+        left++;
+      }
+    }
+  }
+  // 正文在右侧 → 右侧的 x 要变成较小的 y，即取负
+  final flip = right > left;
+
+  return [
+    for (final fragments in pages)
+      [
+        for (final fragment in fragments)
+          PdfFragment(x: fragment.y, y: flip ? -fragment.x : fragment.x, text: fragment.text),
+      ],
+  ];
+}
+
 /// 把 PDF 全部页面的片段解析成课表行。
 ///
 /// [pages] 按页序给出每页的片段列表；坐标为 PDF 页面坐标（y 向上为正）。
+/// 页面旋转导致的表头纵向排布会由 [normalizeAxes] 自动归一化。
 /// [periodMap] 为"单个节次 → (开始, 结束)"的对照表；为空时时间标待确认。
 TimetableParse parseTimetableFragments(
-  List<List<PdfFragment>> pages,
+  List<List<PdfFragment>> rawPages,
   Map<int, (String, String)> periodMap,
 ) {
+  final pages = normalizeAxes(rawPages);
   final parse = TimetableParse()..pageCount = pages.length;
 
   List<double>? centers;
+  List<int>? headerWeekdays;
   final pageData = <(List<PdfFragment>, double?)>[];
 
   for (final fragments in pages) {
@@ -298,6 +371,7 @@ TimetableParse parseTimetableFragments(
     if (headers.length >= 2 && centers == null) {
       headers.sort((a, b) => a.x.compareTo(b.x));
       centers = headers.map((header) => header.x).toList();
+      headerWeekdays = headers.map((header) => _labelToWeekday[header.text]!).toList();
       pageHeaderY = headers.map((header) => header.y).reduce((a, b) => a > b ? a : b);
     }
     pageData.add((fragments, pageHeaderY));
@@ -345,7 +419,8 @@ TimetableParse parseTimetableFragments(
 
   final seen = <Object>{};
   for (var index = 0; index < columnTexts.length; index++) {
-    final weekday = index + 1;
+    // 星期以表头文字为准，而不是"从左数第几列"
+    final weekday = headerWeekdays?[index] ?? index + 1;
     final joined = columnTexts[index].join();
     for (final (name, periodStart, periodEnd, detail) in splitCourses(joined)) {
       final row = TimetableRow(
