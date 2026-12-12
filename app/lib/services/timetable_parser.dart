@@ -4,8 +4,10 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import 'pdf_rotation_fix.dart';
 import 'timetable_core.dart';
 
 /// 解析教务系统导出的课表 PDF。
@@ -19,7 +21,9 @@ Future<TimetableParse> parseTimetablePdf(
 ) async {
   // 引擎级 API 在任何 widget 之前使用时必须先初始化
   await pdfrxFlutterInitialize();
-  final document = await PdfDocument.openData(bytes);
+  // Android 版 PDFium 会丢弃「内容流以 90° 旋转矩阵开头 + 纯中文填充」的文字，
+  // 教务系统导出的课表常见这种冗余写法；先剥离再交给引擎
+  final document = await PdfDocument.openData(fixRedundantPageRotation(bytes));
   try {
     final pages = <List<PdfFragment>>[];
     for (final page in document.pages) {
@@ -48,7 +52,7 @@ Future<TimetableParse> parseTimetablePdf(
 /// 用 pdfrx 提取 PDF 全文（常规"提取文本"模式用，非课表）。
 Future<String> extractPdfText(Uint8List bytes) async {
   await pdfrxFlutterInitialize();
-  final document = await PdfDocument.openData(bytes);
+  final document = await PdfDocument.openData(fixRedundantPageRotation(bytes));
   try {
     final buffer = StringBuffer();
     for (final page in document.pages) {
