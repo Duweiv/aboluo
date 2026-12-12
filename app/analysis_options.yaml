@@ -10,6 +10,7 @@ analyzer:
   exclude:
     - build/**
     - android/**
+    - windows/**
   errors:
     # Flutter 3.50 把 package:flutter/material.dart 迁到了 package:material_ui，
     # 本项目为兼容 3.27~3.49 继续使用 material.dart，因此忽略这一类弃用告警。

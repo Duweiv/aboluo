@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -34,8 +35,14 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
 
+  /// 通知插件只接了 Android / iOS；Windows、Web 等平台降级为无操作。
+  static bool get _supported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
   Future<void> init() async {
-    if (_initialized) return;
+    if (!_supported || _initialized) return;
     tzdata.initializeTimeZones();
     try {
       // 后端默认使用 Asia/Shanghai；取不到时退回设备本地时区
@@ -52,6 +59,7 @@ class NotificationService {
 
   /// 安卓 13+ 需要动态申请通知权限
   Future<bool> requestPermission() async {
+    if (!_supported) return true;
     await init();
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
@@ -61,6 +69,7 @@ class NotificationService {
 
   /// 当前是否已获得通知权限
   Future<bool> hasPermission() async {
+    if (!_supported) return false;
     await init();
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
@@ -70,6 +79,7 @@ class NotificationService {
 
   /// 立即发一条测试通知
   Future<void> showTest() async {
+    if (!_supported) return;
     await init();
     await _plugin.show(
       999999,
@@ -81,6 +91,7 @@ class NotificationService {
 
   /// 重排全部提醒：先清空，再把未来会触发的提醒逐条排进去
   Future<void> syncAll(List<Schedule> schedules) async {
+    if (!_supported) return;
     await init();
     await _plugin.cancelAll();
     final now = DateTime.now();
@@ -93,6 +104,7 @@ class NotificationService {
 
   /// 单条日程：开启则排提醒，关闭则取消
   Future<void> apply(Schedule schedule) async {
+    if (!_supported) return;
     await init();
     await _plugin.cancel(schedule.id);
     final at = schedule.remindAt;
@@ -101,11 +113,13 @@ class NotificationService {
   }
 
   Future<void> cancel(int id) async {
+    if (!_supported) return;
     await init();
     await _plugin.cancel(id);
   }
 
   Future<void> cancelAll() async {
+    if (!_supported) return;
     await init();
     await _plugin.cancelAll();
   }
