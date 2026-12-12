@@ -24,6 +24,23 @@ class PeriodMapEntry {
       );
 }
 
+/// 默认节次时间对照——长清校区作息（冬令时：晚上第九节 19:00 开始）。
+///
+/// 用户未在设置里配置时，解析课表自动套用这套默认值；
+/// 与图片作息表一致：每节 45 分钟，上午 4 节、下午 4 节、晚上 2 节。
+const List<PeriodMapEntry> defaultPeriodEntries = [
+  PeriodMapEntry(key: '1', start: '08:20', end: '09:05'),
+  PeriodMapEntry(key: '2', start: '09:10', end: '09:55'),
+  PeriodMapEntry(key: '3', start: '10:05', end: '10:50'),
+  PeriodMapEntry(key: '4', start: '10:55', end: '11:40'),
+  PeriodMapEntry(key: '5', start: '14:00', end: '14:45'),
+  PeriodMapEntry(key: '6', start: '14:50', end: '15:35'),
+  PeriodMapEntry(key: '7', start: '15:40', end: '16:25'),
+  PeriodMapEntry(key: '8', start: '16:30', end: '17:15'),
+  PeriodMapEntry(key: '9', start: '19:00', end: '19:50'),
+  PeriodMapEntry(key: '10', start: '20:00', end: '20:50'),
+];
+
 class LocalSettingsStore {
   static const String _kTermStart = 'settings.term_start_date';
   static const String _kPeriodMap = 'settings.period_map';
@@ -116,11 +133,19 @@ class LocalSettingsStore {
 
   /// 把对照表展开成"单个节次 → (开始, 结束)"的索引。
   ///
+  /// 默认作息（[defaultPeriodEntries]，长清校区）打底，用户配置的条目
+  /// 逐键覆盖——例如夏令时只改第 9、10 节，其余节次沿用默认时间。
   /// 区段只声明首尾时刻：把区段的开始用于该区段第一节课、结束用于最后一节，
   /// 中间节次同样落到这个区间——不臆造每节课的具体时刻。
   /// 移植自后端 timetable.py 的 _resolve_period_map。
   static Future<Map<int, (String, String)>> resolvePeriodMap() async {
-    final entries = await loadPeriodMap();
+    final resolved = _expand(defaultPeriodEntries);
+    resolved.addAll(_expand(await loadPeriodMap()));
+    return resolved;
+  }
+
+  /// 展开一张对照表；同列表内先声明的条目优先。
+  static Map<int, (String, String)> _expand(List<PeriodMapEntry> entries) {
     final resolved = <int, (String, String)>{};
     for (final entry in entries) {
       final parts = entry.key.replaceAll(' ', '').split('-');
@@ -128,7 +153,7 @@ class LocalSettingsStore {
       final start = int.tryParse(parts[0]);
       if (start == null) continue;
       if (parts.length == 1) {
-        resolved[start] = (entry.start, entry.end);
+        resolved.putIfAbsent(start, () => (entry.start, entry.end));
       } else {
         final end = int.tryParse(parts[1]);
         if (end == null) continue;

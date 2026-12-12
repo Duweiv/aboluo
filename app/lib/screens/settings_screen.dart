@@ -133,6 +133,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _fillDefaultPeriods() async {
+    setState(() => _savingPeriod = true);
+    try {
+      await LocalSettingsStore.savePeriodMap(defaultPeriodEntries);
+      if (!mounted) return;
+      setState(() => _periodMap = defaultPeriodEntries);
+      _snack('已填入默认作息（长清校区），可逐条修改后自动保存');
+    } on FormatException catch (error) {
+      _snack(error.message);
+    } finally {
+      if (mounted) setState(() => _savingPeriod = false);
+    }
+  }
+
   Future<void> _removePeriodEntry(int index) async {
     final next = [..._periodMap]..removeAt(index);
     setState(() => _savingPeriod = true);
@@ -289,7 +303,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 6),
                   child: Text(
-                    '尚未配置：课表解析出的时间将全部显示【待确认】，不会臆造时间',
+                    '未自定义：解析课表时自动套用默认作息（长清校区，见下方按钮），'
+                    '填入后可逐条修改',
                     style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
                   ),
                 ),
@@ -313,10 +328,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               const SizedBox(height: 4),
-              OutlinedButton.icon(
-                onPressed: _savingPeriod ? null : _addPeriodEntry,
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('添加节次对照'),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _savingPeriod ? null : _fillDefaultPeriods,
+                      icon: const Icon(Icons.restore_outlined, size: 18),
+                      label: const Text('填入默认作息'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _savingPeriod ? null : _addPeriodEntry,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('添加节次对照'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

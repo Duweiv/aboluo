@@ -571,7 +571,8 @@ class _ExtractScreenState extends State<ExtractScreen> {
         const Text(
           '说明：全部处理都在本机完成，无需联网。粘贴文本用本地规则引擎'
           '（正则 + 节次表），复杂通知可能需要人工微调；教务课表 PDF 请开启'
-          '「按教务课表解析」，并在「设置 → 学期设置」里填好节次时间对照与第 1 周周一。',
+          '「按教务课表解析」，节次时间已内置默认作息（长清校区），可在'
+          '「设置 → 学期设置」里修改；另需设置第 1 周周一，否则周次显示【待确认】。',
           style: TextStyle(fontSize: 12, color: AppTheme.textMuted, height: 1.6),
         ),
       ],
