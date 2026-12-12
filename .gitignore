@@ -59,3 +59,12 @@ desktop.ini
 # ---------------- 报告生成过程的中间产物 ----------------
 docs/report/build/
 docs/report/preview/
+
+# ---------------- WorkBuddy 助手工作区（日志/记忆，非项目代码） ----------------
+.workbuddy/
+
+# ---------------- 报告等本地交付物输出目录 ----------------
+output/
+
+# Dart DevTools 自动生成的设置
+devtools_options.yaml
