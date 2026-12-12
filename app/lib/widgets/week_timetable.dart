@@ -1,14 +1,53 @@
 import 'package:flutter/material.dart';
 
 import '../models/schedule.dart';
+import '../services/local_settings_store.dart';
+import '../services/period_placement.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
-/// 一周课表网格：7 列（周一…周日），行由"数据里真实出现的开始/结束时刻"生成。
+/// 课程块色板（WakeUp 风格：实底柔和色 + 白字）。
+const List<Color> courseBlockPalette = [
+  Color(0xFF5B8FF9), // 蓝
+  Color(0xFF9B7BF5), // 紫
+  Color(0xFF3ABBA0), // 青
+  Color(0xFFF2778F), // 玫红
+  Color(0xFFFF9F55), // 橙
+  Color(0xFF61C06D), // 绿
+  Color(0xFF6472E8), // 靛
+  Color(0xFF54AEE4), // 浅蓝
+];
+
+/// 按课名取块颜色：同一门课（同名）全学期同色。
 ///
-/// 为什么行不从固定节次表里取：课表解析出来的时间是原始文本里的真实时间，
-/// 一旦对齐到"第 1~12 节"这类固定时间，08:15 会被改写成 08:00，
-/// 出现"课表与日程对不上"的错觉，因此这里严格沿用解析时间，行完全由数据决定。
+/// 用自算哈希而不是 `String.hashCode`：后者不保证跨进程稳定，
+/// 重启后颜色会跳变。规范化（去装饰符/空白）后哈希，
+/// 「操作系统★」和「操作系统」同色。
+Color courseBlockColor(String rawTitle) {
+  var normalized = stripTitleDecorations(rawTitle);
+  if (normalized.isEmpty) normalized = rawTitle;
+  var hash = 0;
+  for (final rune in normalized.runes) {
+    hash = (hash * 31 + rune) & 0x7FFFFFFF;
+  }
+  return courseBlockPalette[hash % courseBlockPalette.length];
+}
+
+/// 去掉标题里的装饰符（★☆ 等）与空白，只留正文。
+String stripTitleDecorations(String raw) {
+  const decorations = '★☆✦✧✩✪✫✬✭✮✯✰※◆◇●○■□▲△▼▽►▸◄◂▪▫•·＊*';
+  var title = raw;
+  for (final rune in decorations.runes) {
+    title = title.replaceAll(String.fromCharCode(rune), '');
+  }
+  return title.replaceAll(RegExp(r'\s+'), '');
+}
+
+/// WakeUp 式周课表：固定节次行、课程块跨节次、左右滑动按周切换。
+///
+/// 行模型见 `services/period_placement.dart`；配色按课名（[courseBlockColor]）。
+/// 组件整体是一个固定高度的盒子（放进外层滚动列表），横向翻页由
+/// [PageView] 承担，初始页对应"本周所在周"。
 class WeekTimetable extends StatefulWidget {
   const WeekTimetable({
     super.key,
@@ -21,161 +60,148 @@ class WeekTimetable extends StatefulWidget {
 
   final List<Schedule> schedules;
 
-  /// 非多选模式下点击单条课程卡片的回调
+  /// 非多选模式下点击课程块的回调
   final ValueChanged<Schedule> onEdit;
 
-  /// 多选模式：点击卡片切换选中，而不是打开编辑
+  /// 多选模式：点击课程块切换选中，而不是打开编辑
   final bool selectionMode;
 
   final Set<int> selectedIds;
 
   final ValueChanged<Schedule>? onToggleSelect;
 
-  /// 同一格日程数达到这个值时折叠成「N 门课」。
-  ///
-  /// 一个网格只有几十像素宽，三门以上的课程名逐条堆叠会互相挤压、
-  /// 全部退化成省略号，反而看不清；折叠成数量 + 详情弹窗信息量更大。
+  /// 同一位置重叠的课达到这个数时折叠成「N 门课」。
   static const int collapseThreshold = 3;
-
-  /// 格子内课程名的最大字数
-  static const int shortTitleLength = 6;
-
-  /// 标题里的装饰符（★☆ 之类）在窄格里只占位置不传达信息，展示前统一去掉
-  static const String decorations =
-      '★☆✦✧✩✪✫✬✭✮✯✰※◆◇●○■□▲△▼▽►▸◄◂▪▫•·＊*';
-
-  static final RegExp _whitespace = RegExp(r'\s+');
-
-  /// 取标题前 [shortTitleLength] 个字符，超出加省略号。
-  ///
-  /// 用 runes 而不是 substring：标题里可能出现 emoji 等代理对字符，
-  /// 按 UTF-16 截断会切出半个字符。
-  static String shortTitle(String raw) {
-    var title = raw;
-    for (final rune in decorations.runes) {
-      title = title.replaceAll(String.fromCharCode(rune), '');
-    }
-    title = title.replaceAll(_whitespace, '');
-    if (title.isEmpty) return '未命名';
-    final runes = title.runes.toList();
-    if (runes.length <= shortTitleLength) return title;
-    return '${String.fromCharCodes(runes.take(shortTitleLength))}…';
-  }
-
-  /// 地点文案：原文没有教室时明写「地点待确认」，不留空
-  static String locationText(Schedule schedule) {
-    final raw = schedule.location?.trim() ?? '';
-    return raw.isEmpty ? '地点待确认' : raw;
-  }
-
-  /// 折叠格里各门课的教室去重后拼成一串，同一间教室只出现一次
-  static String locationSummaryOf(Iterable<Schedule> items) {
-    final seen = <String>[];
-    for (final item in items) {
-      final text = locationText(item);
-      if (!seen.contains(text)) seen.add(text);
-    }
-    return seen.join(' / ');
-  }
 
   @override
   State<WeekTimetable> createState() => _WeekTimetableState();
 }
 
 class _WeekTimetableState extends State<WeekTimetable> {
-  static const double _timeColWidth = 66;
-  static const double _dayColWidth = 72;
-  static const double _cellMinHeight = 40;
+  static const double rowHeight = 54;
+  static const double rowGap = 3;
+  static const double _timeColWidth = 38;
+  static const int _initialPage = 500;
 
-  /// 当前展示的周一（零点）。放在组件内部，父页面切视图时不会重置到本周。
-  late DateTime _weekStart;
+  late final PageController _pageController;
+  int _currentPage = _initialPage;
+
+  Map<int, (String, String)>? _periodMap;
+  DateTime? _termStart;
 
   @override
   void initState() {
     super.initState();
-    _weekStart = _mondayOf(DateTime.now());
+    _pageController = PageController(initialPage: _initialPage);
+    _loadSettings();
   }
 
-  /// 取所在周的周一（DateTime.weekday：周一 = 1 … 周日 = 7）
-  static DateTime _mondayOf(DateTime value) =>
-      _addDays(DateTime(value.year, value.month, value.day), -(value.weekday - 1));
-
-  /// 用年月日重新构造，避免 Duration 跨夏令时/月末带来的偏移
-  static DateTime _addDays(DateTime value, int days) =>
-      DateTime(value.year, value.month, value.day + days);
-
-  void _shiftWeek(int weeks) {
-    setState(() => _weekStart = _addDays(_weekStart, weeks * 7));
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
   }
 
-  void _goThisWeek() {
-    final monday = _mondayOf(DateTime.now());
-    if (monday == _weekStart) return;
-    setState(() => _weekStart = monday);
+  Future<void> _loadSettings() async {
+    final periodMap = await LocalSettingsStore.resolvePeriodMap();
+    final termStart = await LocalSettingsStore.loadTermStart();
+    if (!mounted) return;
+    setState(() {
+      _periodMap = periodMap;
+      _termStart = termStart;
+    });
   }
 
-  DateTime _dateOf(int dayIndex) => _addDays(_weekStart, dayIndex);
+  // ------------------------------------------------------------------ //
+  // 周与页的换算
+  // ------------------------------------------------------------------ //
 
-  /// 今天（零点）。和 [_weekStart] 一样用年月日构造，比较时才不会带上时分秒
+  static DateTime _mondayOf(DateTime value) {
+    final date = DateTime(value.year, value.month, value.day);
+    return date.subtract(Duration(days: date.weekday - 1));
+  }
+
   static DateTime _today() {
     final now = DateTime.now();
     return DateTime(now.year, now.month, now.day);
   }
 
-  String get _rangeLabel {
-    final start = _weekStart;
-    final end = _addDays(_weekStart, 6);
-    // 跨年的一周把年份补在结束日期前，否则读不出到底是哪一年
-    final endLabel = end.year == start.year
-        ? '${end.month}月${end.day}日'
-        : '${end.year}年${end.month}月${end.day}日';
-    return '${start.year}年${start.month}月${start.day}日 - $endLabel';
+  /// 页码对应的周一：初始页 = 本周所在周。
+  DateTime _weekStartOf(int page) {
+    final base = _mondayOf(_today());
+    return base.add(Duration(days: 7 * (page - _initialPage)));
   }
+
+  void _shiftPage(int delta) {
+    _pageController.animateToPage(
+      _currentPage + delta,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _goThisWeek() {
+    if (_currentPage == _initialPage) return;
+    _pageController.animateToPage(
+      _initialPage,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// 周标签：有学期起点时显示「第 N 周 · 日期范围」，否则只显示范围。
+  String _weekLabel(DateTime weekStart) {
+    final weekEnd = weekStart.add(const Duration(days: 6));
+    final crossYear = weekEnd.year != weekStart.year;
+    final range = '${weekStart.month}/${weekStart.day}'
+        ' - '
+        '${crossYear ? "${weekEnd.year}/" : ""}${weekEnd.month}/${weekEnd.day}';
+    final term = _termStart;
+    if (term != null) {
+      final termMonday = _mondayOf(term);
+      final diffDays = weekStart.difference(termMonday).inDays;
+      if (diffDays >= 0 && diffDays % 7 == 0) {
+        final weekNo = diffDays ~/ 7 + 1;
+        if (weekNo >= 1 && weekNo <= 30) return '第 $weekNo 周 · $range';
+      }
+    }
+    return range;
+  }
+
+  // ------------------------------------------------------------------ //
+  // 布局
+  // ------------------------------------------------------------------ //
 
   @override
   Widget build(BuildContext context) {
-    final weekEnd = _addDays(_weekStart, 7);
-    final weekItems = widget.schedules
-        .where((item) =>
-            !item.startTime.isBefore(_weekStart) && item.startTime.isBefore(weekEnd))
-        .toList()
-      ..sort((a, b) => a.startTime.compareTo(b.startTime));
-
-    // 行 key = (开始时刻, 结束时刻) 四元组；用 LinkedHashMap 保住插入顺序，
-    // 再按时间排序，保证每次重建的行序稳定。
-    final rows = <_TimeSlot, List<Schedule>>{};
-    for (final item in weekItems) {
-      rows.putIfAbsent(_TimeSlot.of(item), () => <Schedule>[]).add(item);
+    final periodMap = _periodMap;
+    if (periodMap == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 60),
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
     }
-    final slots = rows.keys.toList()..sort();
-
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
       child: Card(
-        // 表格里的水波纹要是不裁剪，会溢出到卡片的圆角外面
         clipBehavior: Clip.antiAlias,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
+          padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildNavRow(),
-              const SizedBox(height: 4),
-              if (slots.isEmpty)
-                const _WeekEmptyState()
-              else
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  // 7 列在手机上放不下，横向滚动保证每格还能看清 6 个字
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildHeaderRow(),
-                      const Divider(height: 10),
-                      for (final slot in slots) _buildRow(slot, rows[slot]!),
-                    ],
-                  ),
+              const SizedBox(height: 2),
+              SizedBox(
+                height: _gridHeight(periodMap),
+                child: PageView.builder(
+                  controller: _pageController,
+                  onPageChanged: (page) => setState(() => _currentPage = page),
+                  itemBuilder: (context, page) =>
+                      _buildWeekPage(context, _weekStartOf(page), periodMap),
                 ),
+              ),
             ],
           ),
         ),
@@ -183,11 +209,18 @@ class _WeekTimetableState extends State<WeekTimetable> {
     );
   }
 
+  double _gridHeight(Map<int, (String, String)> periodMap) {
+    final rows = rowCountFor(periodMap, const []);
+    // 表头(28) + 行数 × 行高 + 行间 gap
+    return 28 + rows * rowHeight + (rows - 1) * rowGap;
+  }
+
   Widget _buildNavRow() {
+    final weekStart = _weekStartOf(_currentPage);
     return Row(
       children: [
         IconButton(
-          onPressed: () => _shiftWeek(-1),
+          onPressed: () => _shiftPage(-1),
           icon: const Icon(Icons.chevron_left, size: 18),
           tooltip: '上一周',
           visualDensity: VisualDensity.compact,
@@ -196,7 +229,7 @@ class _WeekTimetableState extends State<WeekTimetable> {
         ),
         Expanded(
           child: Text(
-            _rangeLabel,
+            _weekLabel(weekStart),
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -204,7 +237,7 @@ class _WeekTimetableState extends State<WeekTimetable> {
           ),
         ),
         IconButton(
-          onPressed: () => _shiftWeek(1),
+          onPressed: () => _shiftPage(1),
           icon: const Icon(Icons.chevron_right, size: 18),
           tooltip: '下一周',
           visualDensity: VisualDensity.compact,
@@ -225,278 +258,481 @@ class _WeekTimetableState extends State<WeekTimetable> {
     );
   }
 
-  Widget _buildHeaderRow() {
+  Widget _buildWeekPage(
+    BuildContext context,
+    DateTime weekStart,
+    Map<int, (String, String)> periodMap,
+  ) {
+    final weekEnd = weekStart.add(const Duration(days: 7));
+    final weekItems = widget.schedules
+        .where((item) =>
+            !item.startTime.isBefore(weekStart) && item.startTime.isBefore(weekEnd))
+        .toList();
+    final placedDays = placeWeek(weekItems, periodMap);
+    final rowCount = rowCountFor(periodMap, placedDays.expand((day) => day));
     final today = _today();
-    return Row(
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final dayWidth = (constraints.maxWidth - _timeColWidth) / 7;
+        final rowsHeight = rowCount * rowHeight + (rowCount - 1) * rowGap;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const SizedBox(width: _timeColWidth),
+                for (var day = 0; day < 7; day++)
+                  SizedBox(
+                    width: dayWidth,
+                    height: 28,
+                    child: _HeaderCell(
+                      date: weekStart.add(Duration(days: day)),
+                      today: today,
+                    ),
+                  ),
+              ],
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: _timeColWidth,
+                  height: rowsHeight,
+                  child: _TimeLabels(periodMap: periodMap, rowCount: rowCount),
+                ),
+                for (var day = 0; day < 7; day++)
+                  SizedBox(
+                    width: dayWidth,
+                    child: _DayColumn(
+                      width: dayWidth,
+                      items: placedDays[day],
+                      rowCount: rowCount,
+                      isToday: weekStart.add(Duration(days: day)) == today,
+                      date: weekStart.add(Duration(days: day)),
+                      selectionMode: widget.selectionMode,
+                      selectedIds: widget.selectedIds,
+                      onToggleSelect: widget.onToggleSelect,
+                      onEdit: widget.onEdit,
+                      onShowAggregate: _showAggregateDialog,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showAggregateDialog(List<Schedule> items) async {
+    final sorted = [...items]..sort((a, b) => a.startTime.compareTo(b.startTime));
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          '${Formatters.weekday(sorted.first.startTime)} '
+          '${Formatters.time(sorted.first.startTime)}-'
+          '${Formatters.time(sorted.first.endTime)}',
+        ),
+        contentPadding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+        content: SizedBox(
+          width: 340,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final item in sorted)
+                  ListTile(
+                    dense: true,
+                    leading: Container(
+                      width: 5,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: courseBlockColor(item.title),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                    title: Text(
+                      item.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      [
+                        '${Formatters.time(item.startTime)}-${Formatters.time(item.endTime)}',
+                        if (item.location != null && item.location!.isNotEmpty)
+                          item.location!,
+                      ].join(' · '),
+                      style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                    ),
+                    trailing: widget.selectionMode
+                        ? Icon(
+                            widget.selectedIds.contains(item.id)
+                                ? Icons.check_circle
+                                : Icons.radio_button_unchecked,
+                            size: 18,
+                            color: widget.selectedIds.contains(item.id)
+                                ? AppTheme.primary
+                                : const Color(0xFFC3C9D6),
+                          )
+                        : const Icon(Icons.edit_outlined,
+                            size: 16, color: Color(0xFFC3C9D6)),
+                    onTap: () {
+                      if (widget.selectionMode) {
+                        widget.onToggleSelect?.call(item);
+                      } else {
+                        Navigator.of(dialogContext).pop();
+                        widget.onEdit(item);
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 左侧时间列：每行「节次号 + 开始时刻」。
+class _TimeLabels extends StatelessWidget {
+  const _TimeLabels({required this.periodMap, required this.rowCount});
+
+  final Map<int, (String, String)> periodMap;
+  final int rowCount;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
       children: [
-        const SizedBox(width: _timeColWidth),
-        for (var day = 0; day < 7; day++)
+        for (var period = 1; period <= rowCount; period++)
           SizedBox(
-            width: _dayColWidth,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1),
-              child: _HeaderCell(
-                date: _dateOf(day),
-                isToday: _dateOf(day) == today,
+            height: _WeekTimetableState.rowHeight +
+                (period < rowCount ? _WeekTimetableState.rowGap : 0),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$period',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      height: 1.1,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textMuted,
+                    ),
+                  ),
+                  if (periodMap.containsKey(period))
+                    Text(
+                      periodMap[period]!.$1,
+                      style: const TextStyle(
+                        fontSize: 8,
+                        height: 1.15,
+                        color: Color(0xFF9AA3B5),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
       ],
     );
   }
+}
 
-  Widget _buildRow(_TimeSlot slot, List<Schedule> rowItems) {
-    final today = _today();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: IntrinsicHeight(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: _timeColWidth,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 6, top: 6),
-                child: Text(
-                  slot.label,
-                  textAlign: TextAlign.right,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: const TextStyle(
-                    fontSize: 9.5,
-                    height: 1.2,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textMuted,
+/// 一天的列：节次行底格 + 课程块（重叠时切列，≥3 门折叠）。
+class _DayColumn extends StatelessWidget {
+  const _DayColumn({
+    required this.width,
+    required this.items,
+    required this.rowCount,
+    required this.isToday,
+    required this.date,
+    required this.selectionMode,
+    required this.selectedIds,
+    required this.onToggleSelect,
+    required this.onEdit,
+    required this.onShowAggregate,
+  });
+
+  /// 列宽（页内 LayoutBuilder 算好后传入）
+  final double width;
+  final List<PlacedCourse> items;
+  final int rowCount;
+  final bool isToday;
+  final DateTime date;
+  final bool selectionMode;
+  final Set<int> selectedIds;
+  final ValueChanged<Schedule>? onToggleSelect;
+  final ValueChanged<Schedule> onEdit;
+  final ValueChanged<List<Schedule>> onShowAggregate;
+
+  double _topOf(int period) =>
+      (period - 1) * (_WeekTimetableState.rowHeight + _WeekTimetableState.rowGap);
+
+  double _heightOf(int span) =>
+      span * _WeekTimetableState.rowHeight + (span - 1) * _WeekTimetableState.rowGap;
+
+  @override
+  Widget build(BuildContext context) {
+    final columnHeight =
+        rowCount * _WeekTimetableState.rowHeight + (rowCount - 1) * _WeekTimetableState.rowGap;
+    return SizedBox(
+      height: columnHeight,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // 节次行底格
+          for (var period = 1; period <= rowCount; period++)
+            Positioned(
+              top: _topOf(period),
+              left: 0,
+              right: 0,
+              height: _WeekTimetableState.rowHeight,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: isToday
+                      ? AppTheme.primary.withValues(alpha: 0.045)
+                      : const Color(0xFFFBFCFE),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(
+                    color: isToday
+                        ? AppTheme.primary.withValues(alpha: 0.25)
+                        : AppTheme.border,
                   ),
                 ),
               ),
             ),
-            for (var day = 0; day < 7; day++)
-              SizedBox(
-                width: _dayColWidth,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 1),
-                  child: _buildCell(
-                    items: rowItems
-                        .where((item) => item.startTime.weekday - 1 == day)
-                        .toList(),
-                    isToday: _dateOf(day) == today,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 单元格 = 同一时间段 + 同一星期几的日程集合
-  Widget _buildCell({required List<Schedule> items, required bool isToday}) {
-    final decoration = BoxDecoration(
-      color: isToday ? AppTheme.primary.withValues(alpha: 0.05) : const Color(0xFFFBFCFE),
-      borderRadius: BorderRadius.circular(6),
-      border: Border.all(
-        color: isToday ? AppTheme.primary.withValues(alpha: 0.3) : AppTheme.border,
-      ),
-    );
-
-    if (items.isEmpty) {
-      return Container(
-        constraints: const BoxConstraints(minHeight: _cellMinHeight),
-        decoration: decoration,
-      );
-    }
-
-    if (items.length >= WeekTimetable.collapseThreshold) {
-      // 整格可点：数量本身就是入口，点开看这一格的完整列表
-      return InkWell(
-        borderRadius: BorderRadius.circular(6),
-        onTap: () => _showAggregateDialog(items),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: _cellMinHeight),
-          padding: const EdgeInsets.all(3),
-          decoration: decoration,
-          alignment: Alignment.center,
-          child: _CollapsedBadge(
-            count: items.length,
-            marked: widget.selectionMode &&
-                items.every((item) => widget.selectedIds.contains(item.id)),
-            locations: _locationSummary(items),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      constraints: const BoxConstraints(minHeight: _cellMinHeight),
-      padding: const EdgeInsets.all(3),
-      decoration: decoration,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final item in items) _buildItem(item),
+          ..._buildBlocks(),
         ],
       ),
     );
   }
 
-  String _locationSummary(Iterable<Schedule> items) =>
-      WeekTimetable.locationSummaryOf(items);
+  /// 课程块布局：重叠的日程聚成一簇，簇内均分切列；
+  /// 簇内达到 [WeekTimetable.collapseThreshold] 门时折叠成一个「N 门课」块。
+  List<Widget> _buildBlocks() {
+    final blocks = <Widget>[];
+    var index = 0;
+    while (index < items.length) {
+      final cluster = <PlacedCourse>[items[index]];
+      var maxEnd = items[index].endPeriod;
+      var next = index + 1;
+      while (next < items.length && items[next].startPeriod <= maxEnd) {
+        cluster.add(items[next]);
+        if (items[next].endPeriod > maxEnd) maxEnd = items[next].endPeriod;
+        next++;
+      }
 
-  Widget _buildItem(Schedule schedule) {
-    final selected = widget.selectedIds.contains(schedule.id);
-    final color = schedule.type.color;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(5),
-        // 多选模式下点击只切换选中，绝不触发编辑
-        onTap: () {
-          if (widget.selectionMode) {
-            widget.onToggleSelect?.call(schedule);
-          } else {
-            widget.onEdit(schedule);
-          }
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: selected ? 0.3 : 0.13),
-            borderRadius: BorderRadius.circular(5),
-            border: Border.all(
-              color: selected ? color : Colors.transparent,
-              width: 1.2,
+      final clusterStart =
+          cluster.map((c) => c.startPeriod).reduce((a, b) => a < b ? a : b);
+      if (cluster.length >= WeekTimetable.collapseThreshold) {
+        blocks.add(_positioned(
+          top: _topOf(clusterStart),
+          height: _heightOf(maxEnd - clusterStart + 1),
+          child: _CollapsedBadge(
+            count: cluster.length,
+            marked: selectionMode &&
+                cluster.every((c) => selectedIds.contains(c.schedule.id)),
+            locations: _locationSummary(cluster.map((c) => c.schedule)),
+            onTap: () => onShowAggregate(cluster.map((c) => c.schedule).toList()),
+          ),
+        ));
+      } else {
+        final fraction = 1 / cluster.length;
+        for (var i = 0; i < cluster.length; i++) {
+          final course = cluster[i];
+          final schedule = course.schedule;
+          blocks.add(_positioned(
+            top: _topOf(course.startPeriod),
+            height: _heightOf(course.span),
+            leftFraction: fraction * i,
+            widthFraction: fraction,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () {
+                if (selectionMode) {
+                  onToggleSelect?.call(schedule);
+                } else {
+                  onEdit(schedule);
+                }
+              },
+              child: _CourseBlock(
+                schedule: schedule,
+                color: courseBlockColor(schedule.title),
+                selected: selectedIds.contains(schedule.id),
+              ),
             ),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  if (selected)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 2),
-                      child: Icon(Icons.check, size: 9, color: color),
-                    ),
-                  // 不用 Expanded：外层用 IntrinsicHeight 撑行高，非 flex 的子节点
-                  // 在固有尺寸计算上行为最确定；Row 会给文本留下剩余宽度做省略
-                  Text(
-                    WeekTimetable.shortTitle(schedule.title),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 10,
-                      height: 1.2,
-                      fontWeight: FontWeight.w600,
-                      color: color,
-                    ),
-                  ),
-                ],
-              ),
-              // 教室单独一行，格子再窄也直接看得见，不用点进弹窗
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Text(
-                  WeekTimetable.locationText(schedule),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 8.5,
-                    height: 1.15,
-                    color: schedule.location?.trim().isEmpty ?? true
-                        ? const Color(0xFFB45309)
-                        : AppTheme.textMuted,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+          ));
+        }
+      }
+      index = next;
+    }
+    return blocks;
+  }
+
+  String _locationSummary(Iterable<Schedule> items) {
+    final seen = <String>{};
+    for (final item in items) {
+      final text = item.location?.trim() ?? '';
+      seen.add(text.isEmpty ? '地点待确认' : text);
+    }
+    return seen.join(' / ');
+  }
+
+  /// 块定位：左右各留 0.5 边距，簇内按 [leftFraction]/[widthFraction] 切分列宽。
+  Widget _positioned({
+    required double top,
+    required double height,
+    double leftFraction = 0,
+    double widthFraction = 1,
+    required Widget child,
+  }) {
+    final inner = width - 1;
+    return Positioned(
+      top: top,
+      height: height,
+      left: 0.5 + leftFraction * inner,
+      width: widthFraction * inner,
+      child: Padding(
+        padding: const EdgeInsets.all(1),
+        child: child,
       ),
     );
   }
+}
 
-  /// ≥3 门课的格子：只显示数量，详情在弹窗里逐条列出
-  Future<void> _showAggregateDialog(List<Schedule> items) async {
-    final sorted = [...items]..sort((a, b) => a.startTime.compareTo(b.startTime));
-    final slot = _TimeSlot.of(sorted.first);
-    // 弹窗是独立路由，不会随父页面重建；用局部集合即时反馈勾选状态
-    final localSelected = <int>{...widget.selectedIds};
+/// 课程块：实底色 + 课名（两行省略）+ 教室（一行省略）。
+class _CourseBlock extends StatelessWidget {
+  const _CourseBlock({
+    required this.schedule,
+    required this.color,
+    required this.selected,
+  });
 
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          title: Text('${Formatters.weekday(sorted.first.startTime)} ${slot.label}'),
-          contentPadding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
-          content: SizedBox(
-            width: 340,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final item in sorted)
-                    ListTile(
-                      dense: true,
-                      leading: Container(
-                        width: 5,
-                        height: 30,
-                        decoration: BoxDecoration(
-                          color: item.type.color,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                      ),
-                      title: Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: Text(
-                        [
-                          '${Formatters.time(item.startTime)}-${Formatters.time(item.endTime)}',
-                          if (item.location != null && item.location!.isNotEmpty)
-                            item.location!,
-                        ].join(' · '),
-                        style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                      ),
-                      trailing: widget.selectionMode
-                          ? Icon(
-                              localSelected.contains(item.id)
-                                  ? Icons.check_circle
-                                  : Icons.radio_button_unchecked,
-                              size: 18,
-                              color: localSelected.contains(item.id)
-                                  ? AppTheme.primary
-                                  : const Color(0xFFC3C9D6),
-                            )
-                          : const Icon(Icons.edit_outlined,
-                              size: 16, color: Color(0xFFC3C9D6)),
-                      onTap: () {
-                        if (widget.selectionMode) {
-                          setDialogState(() {
-                            if (!localSelected.remove(item.id)) {
-                              localSelected.add(item.id);
-                            }
-                          });
-                          widget.onToggleSelect?.call(item);
-                        } else {
-                          Navigator.of(dialogContext).pop();
-                          widget.onEdit(item);
-                        }
-                      },
-                    ),
-                ],
-              ),
+  final Schedule schedule;
+  final Color color;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final location = schedule.location?.trim() ?? '';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(3, 2, 3, 2),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: selected ? Colors.white : Colors.transparent,
+          width: 1.4,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (selected)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 1),
+              child: Icon(Icons.check_circle, size: 10, color: Colors.white),
+            ),
+          Text(
+            schedule.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10.5,
+              height: 1.15,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('关闭'),
+          Text(
+            location.isEmpty ? '地点待确认' : location,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 9,
+              height: 1.1,
+              color: Colors.white.withValues(alpha: 0.85),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 折叠块：「N 门课」+ 去重教室，点击弹窗逐条查看。
+class _CollapsedBadge extends StatelessWidget {
+  const _CollapsedBadge({
+    required this.count,
+    required this.marked,
+    required this.locations,
+    required this.onTap,
+  });
+
+  final int count;
+  final bool marked;
+  final String locations;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(6),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: AppTheme.primary.withValues(alpha: marked ? 0.85 : 0.75),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: marked ? Colors.white : Colors.transparent,
+            width: 1.4,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              '$count 门课',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 10.5,
+                height: 1.15,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Text(
+                locations,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 8.5,
+                  height: 1.15,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
+              ),
+            ),
+            if (marked)
+              const Padding(
+                padding: EdgeInsets.only(top: 1),
+                child: Icon(Icons.check_circle, size: 11, color: Colors.white),
+              ),
           ],
         ),
       ),
@@ -504,32 +740,34 @@ class _WeekTimetableState extends State<WeekTimetable> {
   }
 }
 
-/// 表头某个星期几；今天所在列高亮
+/// 表头某天：星期几 + 月/日；今天高亮。
 class _HeaderCell extends StatelessWidget {
-  const _HeaderCell({required this.date, required this.isToday});
+  const _HeaderCell({required this.date, required this.today});
 
   final DateTime date;
-  final bool isToday;
+  final DateTime today;
 
   @override
   Widget build(BuildContext context) {
+    final isToday = date == today;
+    const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
     return Column(
       mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
         Text(
-          Formatters.weekday(date),
+          weekdays[date.weekday - 1],
           style: TextStyle(
             fontSize: 11,
             fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
             color: isToday ? AppTheme.primary : AppTheme.textMuted,
           ),
         ),
-        const SizedBox(height: 1),
         Text(
-          '${date.day}',
+          '${date.month}/${date.day}',
           style: TextStyle(
-            fontSize: 10,
-            height: 1.1,
+            fontSize: 9,
+            height: 1.2,
             fontWeight: isToday ? FontWeight.w700 : FontWeight.w400,
             color: isToday ? AppTheme.primary : const Color(0xFF9AA3B5),
           ),
@@ -537,144 +775,4 @@ class _HeaderCell extends StatelessWidget {
       ],
     );
   }
-}
-
-/// 折叠态的「N 门课」+ 该格所有教室
-class _CollapsedBadge extends StatelessWidget {
-  const _CollapsedBadge({
-    required this.count,
-    required this.marked,
-    required this.locations,
-  });
-
-  final int count;
-
-  /// 多选模式下整格都已选中时补一个勾，避免选中了但看不出
-  final bool marked;
-
-  /// 去重后的教室串（"文渊楼C座238 / 实验楼C102"）；没有教室时是「地点待确认」
-  final String locations;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-      decoration: BoxDecoration(
-        color: AppTheme.primary.withValues(alpha: marked ? 0.2 : 0.09),
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(
-          color: marked ? AppTheme.primary : Colors.transparent,
-          width: 1.2,
-        ),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            '$count 门课',
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 10,
-              height: 1.15,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.primary,
-            ),
-          ),
-          // 地点不折叠：不用点进弹窗也能看到在哪上课
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: Text(
-              locations,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 8.5,
-                height: 1.15,
-                fontWeight: FontWeight.w400,
-                color: AppTheme.textMuted,
-              ),
-            ),
-          ),
-          if (marked)
-            const Padding(
-              padding: EdgeInsets.only(top: 1),
-              child: Icon(Icons.check_circle, size: 11, color: AppTheme.primary),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _WeekEmptyState extends StatelessWidget {
-  const _WeekEmptyState();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(vertical: 34, horizontal: 16),
-      child: Column(
-        children: [
-          Icon(Icons.event_busy_outlined, size: 40, color: Color(0xFFC3C9D6)),
-          SizedBox(height: 10),
-          Text(
-            '本周没有课程',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-          ),
-          SizedBox(height: 4),
-          Text(
-            '试试切换到上一周，或到「提取」页粘贴课表文本',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 一个"开始/结束时刻"组合，作为课表行的 key。
-///
-/// 用值相等（重写 == / hashCode）而不是字符串 key，
-/// 这样 map 查找与排序都不依赖拼字符串的格式。
-class _TimeSlot implements Comparable<_TimeSlot> {
-  const _TimeSlot(this.startHour, this.startMinute, this.endHour, this.endMinute);
-
-  factory _TimeSlot.of(Schedule schedule) => _TimeSlot(
-        schedule.startTime.hour,
-        schedule.startTime.minute,
-        schedule.endTime.hour,
-        schedule.endTime.minute,
-      );
-
-  final int startHour;
-  final int startMinute;
-  final int endHour;
-  final int endMinute;
-
-  String get label => '${Formatters.two(startHour)}:${Formatters.two(startMinute)}-'
-      '${Formatters.two(endHour)}:${Formatters.two(endMinute)}';
-
-  int get _startMinutes => startHour * 60 + startMinute;
-
-  int get _endMinutes => endHour * 60 + endMinute;
-
-  @override
-  int compareTo(_TimeSlot other) {
-    final byStart = _startMinutes.compareTo(other._startMinutes);
-    if (byStart != 0) return byStart;
-    return _endMinutes.compareTo(other._endMinutes);
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is _TimeSlot &&
-      other.startHour == startHour &&
-      other.startMinute == startMinute &&
-      other.endHour == endHour &&
-      other.endMinute == endMinute;
-
-  @override
-  int get hashCode => Object.hash(startHour, startMinute, endHour, endMinute);
 }
