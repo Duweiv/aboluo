@@ -228,6 +228,8 @@ class WeekTimetableState extends State<WeekTimetable> {
         child: PageView.builder(
           controller: _pageController,
           onPageChanged: (page) {
+            // 翻周时收起加号块
+            _activeAddCell = null;
             setState(() => _currentPage = page);
             _emitHeader();
           },
@@ -242,6 +244,28 @@ class WeekTimetableState extends State<WeekTimetable> {
     final rows = rowCountFor(periodMap, const []);
     // 表头(28) + 行数 × 行高 + 行间 gap
     return 28 + rows * rowHeight + (rows - 1) * rowGap;
+  }
+
+  // 多选状态与「点击空格子出加号」的状态都放在这里：
+  // _activeAddCell 为当前显示加号块的 (日期, 节次)，全周最多一个
+  (DateTime, int)? _activeAddCell;
+
+  void _activateAddCell(DateTime day, int period) {
+    setState(() => _activeAddCell = (day, period));
+  }
+
+  /// 点击加号块：清掉加号并打开「新建课程/日程」选择
+  void _confirmAddCell(DateTime day, int period) {
+    _activeAddCell = null;
+    setState(() {});
+    widget.onEmptyCellTap?.call(day, period);
+  }
+
+  /// 任何课程块交互都会收起加号块
+  void _dismissAddCell() {
+    if (_activeAddCell == null) return;
+    _activeAddCell = null;
+    setState(() {});
   }
 
   Widget _buildWeekPage(
@@ -323,11 +347,27 @@ class WeekTimetableState extends State<WeekTimetable> {
                       selectionMode: widget.selectionMode,
                       selectedIds: widget.selectedIds,
                       onToggleSelect: widget.onToggleSelect,
-                      onEdit: widget.onEdit,
-                      onEditCourse: widget.onEditCourse,
+                      onEdit: (schedule) {
+                        _dismissAddCell();
+                        widget.onEdit(schedule);
+                      },
+                      onEditCourse: (course) {
+                        _dismissAddCell();
+                        widget.onEditCourse?.call(course);
+                      },
                       courseById: courseById,
-                      onEmptyCellTap: widget.onEmptyCellTap,
-                      onShowAggregate: _showAggregateDialog,
+                      // WakeUp 式：先点出加号，再点加号打开添加选择
+                      activeAddPeriod: widget.selectionMode ||
+                              _activeAddCell == null ||
+                              _activeAddCell!.$1 != weekStart.add(Duration(days: day))
+                          ? null
+                          : _activeAddCell!.$2,
+                      onEmptyCellActivate: _activateAddCell,
+                      onAddBlockTap: _confirmAddCell,
+                      onShowAggregate: (items) {
+                        _dismissAddCell();
+                        _showAggregateDialog(items);
+                      },
                     ),
                   ),
               ],
@@ -481,7 +521,7 @@ class _TimeLabels extends StatelessWidget {
   }
 }
 
-/// 一天的列：节次行底格（可点空格添加）+ 课程块（重叠时切列，≥3 门折叠）。
+/// 一天的列：节次行底格（点击出加号块）+ 课程块（重叠时切列，≥3 门折叠）。
 class _DayColumn extends StatelessWidget {
   const _DayColumn({
     required this.width,
@@ -495,8 +535,10 @@ class _DayColumn extends StatelessWidget {
     required this.onEdit,
     required this.courseById,
     required this.onShowAggregate,
+    required this.onEmptyCellActivate,
+    required this.onAddBlockTap,
+    this.activeAddPeriod,
     this.onEditCourse,
-    this.onEmptyCellTap,
   });
 
   /// 列宽（页内 LayoutBuilder 算好后传入）
@@ -514,8 +556,14 @@ class _DayColumn extends StatelessWidget {
   final Map<int, Course> courseById;
   final ValueChanged<Course>? onEditCourse;
 
-  /// 点击空白节次格子（日期 + 节次）
-  final void Function(DateTime day, int period)? onEmptyCellTap;
+  /// 当前显示加号块的节次（null = 本列没有加号块）
+  final int? activeAddPeriod;
+
+  /// 点击空白节次格子：在该格显示加号块
+  final void Function(DateTime day, int period) onEmptyCellActivate;
+
+  /// 点击加号块：打开「新建课程/日程」选择
+  final void Function(DateTime day, int period) onAddBlockTap;
   final ValueChanged<List<Schedule>> onShowAggregate;
 
   double _topOf(int period) =>
@@ -549,7 +597,7 @@ class _DayColumn extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // 节次行底格：点击空白处添加课程/日程
+          // 节次行底格：点击空白处在该格显示加号块
           for (var period = 1; period <= rowCount; period++)
             Positioned(
               top: _topOf(period),
@@ -558,8 +606,9 @@ class _DayColumn extends StatelessWidget {
               height: WeekTimetableState.rowHeight,
               child: GestureDetector(
                 // 课程块叠在底格上方并自行消费点击，这里只收到空白区域
-                onTap:
-                    selectionMode ? null : () => onEmptyCellTap?.call(date, period),
+                onTap: selectionMode
+                    ? null
+                    : () => onEmptyCellActivate(date, period),
                 child: Container(
                   decoration: BoxDecoration(
                     // 融入背景：普通天完全透明，仅今天列保留淡色底
@@ -567,6 +616,35 @@ class _DayColumn extends StatelessWidget {
                         ? AppTheme.primary.withValues(alpha: 0.06)
                         : Colors.transparent,
                     borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
+              ),
+            ),
+          // WakeUp 式加号块：出现在被点过的空白节次格上
+          if (activeAddPeriod != null &&
+              activeAddPeriod! >= 1 &&
+              activeAddPeriod! <= rowCount)
+            Positioned(
+              top: _topOf(activeAddPeriod!),
+              left: 0,
+              right: 0,
+              height: WeekTimetableState.rowHeight,
+              child: GestureDetector(
+                onTap: () => onAddBlockTap(date, activeAddPeriod!),
+                child: Center(
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white,
+                      border: Border.all(color: const Color(0xFFC9D0DD)),
+                    ),
+                    child: const Icon(
+                      Icons.add,
+                      size: 16,
+                      color: Color(0xFF8A93A6),
+                    ),
                   ),
                 ),
               ),
