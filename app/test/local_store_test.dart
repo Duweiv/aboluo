@@ -130,7 +130,7 @@ void main() {
       expect(await store.getAll(), hasLength(1));
     });
 
-    test('importCourses 缺时间/地点的行逐行跳过', () async {
+    test('importCourses 缺时间的行跳过；未排地点照常导入', () async {
       SharedPreferences.setMockInitialValues(freshPrefs());
       final store = CourseStore();
       final periodMap = await LocalSettingsStore.resolvePeriodMap();
@@ -142,24 +142,34 @@ void main() {
             weekday: 1,
             location: 'A301',
           ),
-          const TimetableRowInput(
+          TimetableRowInput(
             title: '无地点课',
             weekday: 1,
-            startTime: '10:00',
+            weeksSpec: parseWeeks('1-2周'),
+            startTime: '10:05',
             endTime: '11:40',
           ),
-          const TimetableRowInput(
+          TimetableRowInput(
             title: '未排地点课',
-            weekday: 1,
-            startTime: '10:00',
-            endTime: '11:40',
+            weekday: 2,
+            weeksSpec: parseWeeks('1-2周'),
+            startTime: '14:00',
+            endTime: '15:35',
             location: '未排地点',
           ),
         ],
         periodMap: periodMap,
       );
-      expect(outcome.created, 0);
-      expect(outcome.skipped, hasLength(3));
+      // 只有缺时间的行被跳过；地点缺失/未排不拦导入
+      expect(outcome.created, 2);
+      expect(outcome.skipped, hasLength(1));
+      expect(outcome.skipped.first.reason, contains('时间待确认'));
+
+      final all = await store.getAll();
+      final noLocation = all.firstWhere((c) => c.title == '无地点课');
+      expect(noLocation.location, isNull);
+      final unplaced = all.firstWhere((c) => c.title == '未排地点课');
+      expect(unplaced.location, isNull);
     });
 
     test('importCourses 按课程导入且幂等（不再按周展开）', () async {

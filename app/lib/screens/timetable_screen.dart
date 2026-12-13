@@ -683,7 +683,7 @@ class _TimetableCard extends StatelessWidget {
               : const Icon(Icons.playlist_add, size: 18),
           label: Text(
             importable == 0
-                ? '没有可直接导入的课次（时间/地点待确认）'
+                ? '没有可直接导入的课程（时间待确认）'
                 : '导入课程（$importable 门）',
           ),
         ),

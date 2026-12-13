@@ -134,9 +134,10 @@ class CourseStore {
 
   /// 课表行导入为课程——取代原 `importTimetableRows` 的展开导入。
   ///
-  /// 每行要求：标题、星期、周次、起止时间（节次反推）、上课地点；
-  /// 缺任何一项的行被跳过并给出原因。幂等去重键：
-  /// `title|weekday|startPeriod|location`（周次变更请走编辑）。
+  /// 每行要求：标题、星期、周次、起止时间（节次反推）；地点不是硬性条件，
+  /// 没有地点的课程照常导入（存 null，显示"地点待确认"）。
+  /// 缺标题/星期/周次/时间的行被跳过并给出原因。
+  /// 幂等去重键：`title|weekday|startPeriod|location`（周次变更请走编辑）。
   Future<ImportOutcome> importCourses(
     List<TimetableRowInput> rows, {
     required Map<int, (String, String)> periodMap,
@@ -165,11 +166,11 @@ class CourseStore {
         outcome.addSkip(title, '星期待确认：原文没有标出星期几');
         continue;
       }
-      final location = (row.location ?? '').trim();
-      if (location.isEmpty || kUnplacedLocations.contains(location)) {
-        outcome.addSkip(title, '上课地点待确认：原文没有可用的教室，请先补全后再导入');
-        continue;
-      }
+      // 地点不是导入的硬性条件：没写地点/标了"未排地点"也照常导入（存 null，显示"地点待确认"）
+      final rawLocation = (row.location ?? '').trim();
+      final location = rawLocation.isEmpty || kUnplacedLocations.contains(rawLocation)
+          ? null
+          : rawLocation;
       final spec = row.weeksSpec;
       if (spec == null || spec.isEmpty) {
         outcome.addSkip(title, row.weeksText == null || row.weeksText!.isEmpty
