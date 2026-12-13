@@ -10,9 +10,10 @@ import '../services/settings_service.dart';
 import 'calendar_screen.dart';
 import 'extract_screen.dart';
 import 'settings_screen.dart';
+import 'timetable_screen.dart';
 import '../widgets/schedule_form_sheet.dart';
 
-/// 主页：日历 / 提取 / 设置 三个页签，数据全部来自本地存储。
+/// 主页：月历 / 课表 / 提取 / 设置 四个页签，数据全部来自本地存储。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -22,6 +23,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final LocalScheduleStore _store = LocalScheduleStore();
+  final GlobalKey<TimetableScreenState> _timetableKey = GlobalKey<TimetableScreenState>();
 
   int _index = 0;
   List<Schedule> _schedules = const [];
@@ -36,7 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _notifyEnabled = true;
   int _defaultRemind = 15;
 
-  static const List<String> _titles = ['我的日程', '提取日程', '设置'];
+  static const List<String> _titles = ['我的日程', '课表', '提取日程', '设置'];
 
   @override
   void initState() {
@@ -235,43 +237,29 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(width: 4),
               ]
             : [
-                if (_index == 0)
+                // 月历、课表两个页签共用批量选择/刷新；课表页多选直接勾课程块
+                if (_index == 0 || _index == 1)
                   IconButton(
                     onPressed: _enterSelection,
                     icon: const Icon(Icons.checklist),
                     tooltip: '批量选择',
                   ),
-                if (_index == 0)
+                if (_index == 0 || _index == 1)
                   IconButton(
                     onPressed: _loading ? null : _load,
                     icon: const Icon(Icons.refresh),
                     tooltip: '刷新',
                   ),
-                PopupMenuButton<String>(
-                  onSelected: (value) {
-                    if (value == 'export') _exportIcs();
-                    if (value == 'settings') setState(() => _index = 2);
-                  },
-                  itemBuilder: (context) => const [
-                    PopupMenuItem(
-                      value: 'export',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.ios_share, size: 18),
-                        title: Text('导出 ICS'),
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'settings',
-                      child: ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.settings_outlined, size: 18),
-                        title: Text('设置'),
-                      ),
-                    ),
-                  ],
+                if (_index == 1)
+                  IconButton(
+                    onPressed: () => _timetableKey.currentState?.openImportSheet(),
+                    icon: const Icon(Icons.upload_file_outlined),
+                    tooltip: '导入课表',
+                  ),
+                IconButton(
+                  onPressed: _exportIcs,
+                  icon: const Icon(Icons.ios_share),
+                  tooltip: '导出 ICS',
                 ),
               ],
       ),
@@ -291,9 +279,20 @@ class _HomeScreenState extends State<HomeScreen> {
             onSelectAll: _toggleSelectAll,
             onClearSelection: () => setState(() => _selectedIds = <int>{}),
           ),
-          ExtractScreen(
+          TimetableScreen(
+            key: _timetableKey,
+            schedules: _schedules,
+            onEdit: (schedule) => _openForm(schedule: schedule),
             store: _store,
             termStartLoader: LocalSettingsStore.loadTermStart,
+            onSaved: _load,
+            // 多选状态与月历页共用同一份，AppBar 的全选/删除对两个页签生效
+            selectionMode: _selectionMode,
+            selectedIds: _selectedIds,
+            onToggleSelect: _toggleSelect,
+          ),
+          ExtractScreen(
+            store: _store,
             onSaved: _load,
           ),
           SettingsScreen(
@@ -314,9 +313,9 @@ class _HomeScreenState extends State<HomeScreen> {
         onDestinationSelected: (value) {
           setState(() {
             _index = value;
-            // 离开日历时收起多选：AppBar 只在日历 Tab 提供删除入口，
+            // 离开月历/课表时收起多选：这两个页签之外没有删除入口，
             // 停留在选择模式却没有删除按钮会让人困惑
-            if (value != 0 && _selectionMode) {
+            if (value > 1 && _selectionMode) {
               _selectionMode = false;
               _selectedIds = <int>{};
             }
@@ -326,7 +325,12 @@ class _HomeScreenState extends State<HomeScreen> {
           NavigationDestination(
             icon: Icon(Icons.calendar_month_outlined),
             selectedIcon: Icon(Icons.calendar_month),
-            label: '日历',
+            label: '月历',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.grid_view_outlined),
+            selectedIcon: Icon(Icons.grid_view),
+            label: '课表',
           ),
           NavigationDestination(
             icon: Icon(Icons.auto_awesome_outlined),

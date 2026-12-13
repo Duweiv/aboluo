@@ -8,30 +8,23 @@ import 'package:flutter/material.dart';
 import '../models/extraction.dart';
 import '../services/docx_reader.dart';
 import '../services/local_schedule_store.dart';
-import '../services/local_settings_store.dart';
 import '../services/rule_extractor.dart';
-import '../services/timetable_core.dart';
 import '../services/timetable_parser.dart';
-import '../services/weeks.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
 /// 提取页：粘贴文本或选择本地文件 → 预览候选项 → 勾选入库。
 ///
-/// 纯离线版：文本走本地规则引擎；教务系统课表 PDF 走坐标解析，
-/// 解析出"待核对表格"后确认再展开导入。
+/// 纯离线版：文本走本地规则引擎；教务系统课表 PDF 的导入
+/// 已迁移到课表页签顶部。
 class ExtractScreen extends StatefulWidget {
   const ExtractScreen({
     super.key,
     required this.store,
-    required this.termStartLoader,
     required this.onSaved,
   });
 
   final LocalScheduleStore store;
-
-  /// 读取"第 1 周起始日期"（学期设置里配置）
-  final Future<DateTime?> Function() termStartLoader;
 
   /// 入库成功后通知外层刷新日历
   final Future<void> Function() onSaved;
@@ -48,18 +41,13 @@ class _ExtractScreenState extends State<ExtractScreen> {
   _InputMode _mode = _InputMode.text;
   DateTime _baseDate = DateTime.now();
   PlatformFile? _pickedFile;
-  bool _timetableMode = false;
 
   // 文本/普通文件提取结果
   ExtractionResult? _result;
   final Set<int> _selected = {};
 
-  // 课表解析结果
-  TimetableParse? _timetable;
-
   bool _busy = false;
   bool _saving = false;
-  bool _importing = false;
   String? _error;
 
   @override
@@ -67,10 +55,6 @@ class _ExtractScreenState extends State<ExtractScreen> {
     _textController.dispose();
     super.dispose();
   }
-
-  bool get _isPdf =>
-      _pickedFile?.extension?.toLowerCase() == 'pdf' ||
-      (_pickedFile?.name.toLowerCase().endsWith('.pdf') ?? false);
 
   bool get _canRun {
     if (_busy) return false;
@@ -93,10 +77,8 @@ class _ExtractScreenState extends State<ExtractScreen> {
       }
       setState(() {
         _pickedFile = file;
-        _timetableMode = file.extension?.toLowerCase() == 'pdf';
         _error = null;
         _result = null;
-        _timetable = null;
       });
     } on Exception catch (error) {
       setState(() => _error = '选择文件失败：$error');
@@ -145,16 +127,10 @@ class _ExtractScreenState extends State<ExtractScreen> {
       _busy = true;
       _error = null;
       _result = null;
-      _timetable = null;
       _selected.clear();
     });
 
     try {
-      if (_mode == _InputMode.file && _isPdf && _timetableMode) {
-        await _parseTimetable();
-        return;
-      }
-
       final String text;
       if (_mode == _InputMode.file) {
         final file = _pickedFile;
@@ -229,107 +205,6 @@ class _ExtractScreenState extends State<ExtractScreen> {
         _busy = false;
       });
     }
-  }
-
-  /// 课表 PDF 解析：按坐标还原星期列，输出"待核对表格"
-  Future<void> _parseTimetable() async {
-    final file = _pickedFile;
-    if (file == null) return;
-    final bytes = await _fileBytes(file);
-    if (bytes == null) {
-      setState(() {
-        _error = '无法读取文件内容';
-        _busy = false;
-      });
-      return;
-    }
-
-    final periodMap = await LocalSettingsStore.resolvePeriodMap();
-    try {
-      final parse = await parseTimetablePdf(bytes, periodMap);
-      if (!mounted) return;
-      setState(() {
-        _timetable = parse;
-        _busy = false;
-        _error = parse.rows.isEmpty ? '没有解析出任何课程，请确认这是教务系统导出的课表 PDF' : null;
-      });
-    } on Exception catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = '课表解析失败：$error';
-        _busy = false;
-      });
-    }
-  }
-
-  /// 把核对过的课表行展开导入（周次 × 星期 × 钟点 → 一条条日程）
-  Future<void> _importTimetable() async {
-    final parse = _timetable;
-    if (parse == null || parse.rows.isEmpty) return;
-
-    setState(() {
-      _importing = true;
-      _error = null;
-    });
-
-    try {
-      final termStart = await widget.termStartLoader();
-      final rows = parse.rows.map(_toRowInput).toList();
-      final outcome = await widget.store.importTimetableRows(
-        rows,
-        termStart: termStart,
-        sourceFilename: _pickedFile?.name,
-      );
-      if (!mounted) return;
-      setState(() => _importing = false);
-
-      final skipSummary = outcome.skipped.isEmpty
-          ? ''
-          : '；跳过 ${outcome.skipped.length} 项（${outcome.skipped.map((e) => e.reason).toSet().join('、')}）';
-      _snack(
-        '导入完成：新增 ${outcome.created} 条，重复 ${outcome.duplicates} 条$skipSummary',
-      );
-      setState(() {
-        _timetable = null;
-        _pickedFile = null;
-      });
-      await widget.onSaved();
-    } on FormatException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _importing = false;
-      });
-    }
-  }
-
-  /// 把解析结果转成导入输入（周次优先用文本解析，缺文本时退回起止周 + 单双）
-  TimetableRowInput _toRowInput(TimetableRow row) {
-    WeekSpec? spec;
-    if (row.weeksText.isNotEmpty) {
-      spec = parseWeeks(row.weeksText);
-      if (spec.isEmpty) spec = null;
-    }
-    if (spec == null && row.weekStart != null && row.weekEnd != null) {
-      final paritySuffix = row.weekParity == 'odd'
-          ? '(单)'
-          : row.weekParity == 'even'
-              ? '(双)'
-              : '';
-      spec = parseWeeks('${row.weekStart}-${row.weekEnd}周$paritySuffix');
-      if (spec.isEmpty) spec = null;
-    }
-    return TimetableRowInput(
-      title: row.title,
-      weekday: row.weekday,
-      weeksSpec: spec,
-      weeksText: row.weeksText,
-      startTime: row.startTime,
-      endTime: row.endTime,
-      location: row.location,
-      teacher: row.teacher,
-      teachingClass: row.teachingClass,
-    );
   }
 
   Future<void> _saveSelected() async {
@@ -430,53 +305,32 @@ class _ExtractScreenState extends State<ExtractScreen> {
                     onPick: _pickFile,
                     onClear: () => setState(() {
                       _pickedFile = null;
-                      _timetable = null;
-                      _timetableMode = false;
+                      _result = null;
                     }),
                   ),
-                  if (_isPdf && _pickedFile != null) ...[
-                    const SizedBox(height: 10),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      value: _timetableMode,
-                      onChanged: (value) => setState(() {
-                        _timetableMode = value;
-                        _timetable = null;
-                        _result = null;
-                      }),
-                      title: const Text('按教务课表解析', style: TextStyle(fontSize: 13)),
-                      subtitle: const Text(
-                        '教务系统导出的 7 列网格课表；关闭则按普通文本提取',
-                        style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                      ),
-                    ),
-                  ],
                 ],
-                if (_mode == _InputMode.text || !_timetableMode) ...[
-                  const SizedBox(height: 10),
-                  InkWell(
-                    onTap: _pickBaseDate,
-                    borderRadius: BorderRadius.circular(10),
-                    child: InputDecorator(
-                      decoration: const InputDecoration(
-                        labelText: '基准日期',
-                        helperText: '文本里没写年份/日期时，用它补全',
-                      ),
-                      child: Row(
-                        children: [
-                          Text(
-                            Formatters.fullDateWithWeek(_baseDate),
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
-                          ),
-                          const Spacer(),
-                          const Icon(Icons.calendar_today_outlined,
-                              size: 16, color: AppTheme.textMuted),
-                        ],
-                      ),
+                const SizedBox(height: 10),
+                InkWell(
+                  onTap: _pickBaseDate,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: '基准日期',
+                      helperText: '文本里没写年份/日期时，用它补全',
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          Formatters.fullDateWithWeek(_baseDate),
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                        ),
+                        const Spacer(),
+                        const Icon(Icons.calendar_today_outlined,
+                            size: 16, color: AppTheme.textMuted),
+                      ],
                     ),
                   ),
-                ],
+                ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
@@ -492,21 +346,14 @@ class _ExtractScreenState extends State<ExtractScreen> {
                                   color: Colors.white,
                                 ),
                               )
-                            : Icon(
-                                _isPdf && _timetableMode
-                                    ? Icons.table_view
-                                    : Icons.auto_awesome,
-                                size: 18,
-                              ),
-                        label: Text(_isPdf && _timetableMode ? '解析课表' : '提取预览'),
+                            : const Icon(Icons.auto_awesome, size: 18),
+                        label: const Text('提取预览'),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: (_canRun && !(_isPdf && _timetableMode))
-                            ? () => _run(save: true)
-                            : null,
+                        onPressed: _canRun ? () => _run(save: true) : null,
                         icon: const Icon(Icons.playlist_add_check, size: 18),
                         label: const Text('提取并保存'),
                       ),
@@ -559,20 +406,11 @@ class _ExtractScreenState extends State<ExtractScreen> {
             onSave: _saveSelected,
           ),
         ],
-        if (_timetable != null) ...[
-          const SizedBox(height: 12),
-          _TimetableCard(
-            parse: _timetable!,
-            importing: _importing,
-            onImport: _importTimetable,
-          ),
-        ],
         const SizedBox(height: 16),
         const Text(
-          '说明：全部处理都在本机完成，无需联网。粘贴文本用本地规则引擎'
-          '（正则 + 节次表），复杂通知可能需要人工微调；教务课表 PDF 请开启'
-          '「按教务课表解析」，节次时间已内置默认作息（长清校区），可在'
-          '「设置 → 学期设置」里修改；另需设置第 1 周周一，否则周次显示【待确认】。',
+          '说明：全部处理都在本机完成，无需联网。粘贴文本或选择 txt/docx/pdf 文件'
+          '用本地规则引擎（正则 + 节次表）提取日程，复杂通知可能需要人工微调；'
+          '教务系统课表 PDF 请到「课表」页顶部的导入入口处理。',
           style: TextStyle(fontSize: 12, color: AppTheme.textMuted, height: 1.6),
         ),
       ],
@@ -878,122 +716,3 @@ class _DraftRow extends StatelessWidget {
   }
 }
 
-/// 课表核对表格：确认后再展开导入。
-class _TimetableCard extends StatelessWidget {
-  const _TimetableCard({
-    required this.parse,
-    required this.importing,
-    required this.onImport,
-  });
-
-  final TimetableParse parse;
-  final bool importing;
-  final VoidCallback onImport;
-
-  @override
-  Widget build(BuildContext context) {
-    final importable =
-        parse.rows.where((row) => row.startTime != null && row.endTime != null).length;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Text(
-                  '解析出 ${parse.rows.length} 门课（${parse.pageCount} 页 / ${parse.fragmentCount} 个片段）',
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                ),
-              ],
-            ),
-            if (parse.warnings.isNotEmpty)
-              Container(
-                margin: const EdgeInsets.only(top: 8, bottom: 8),
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFFBEB),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFFDE68A)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: parse.warnings
-                      .map((warning) => Text(
-                            '· $warning',
-                            style: const TextStyle(fontSize: 11, color: Color(0xFF92400E)),
-                          ))
-                      .toList(),
-                ),
-              ),
-            for (final row in parse.rows)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: Text(
-                        row.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    Expanded(
-                      flex: 4,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${row.weekdayLabel} · ${row.periodLabel}',
-                            style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            [
-                              if (row.startTime != null && row.endTime != null)
-                                '${row.startTime}-${row.endTime}'
-                              else
-                                '时间【待确认】',
-                              row.weeksText.isEmpty ? '周次【待确认】' : row.weeksText,
-                              if (row.location != null && row.location!.isNotEmpty) row.location!,
-                              if (row.teacher != null && row.teacher!.isNotEmpty) row.teacher!,
-                            ].join(' · '),
-                            style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
-                          ),
-                          if (row.pending.isNotEmpty)
-                            Text(
-                              '待确认：${row.pending.join('、')}',
-                              style: const TextStyle(fontSize: 10, color: Color(0xFF92400E)),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 10),
-            FilledButton.icon(
-              onPressed: importing || importable == 0 ? null : onImport,
-              icon: importing
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Icon(Icons.playlist_add, size: 18),
-              label: Text(
-                importable == 0
-                    ? '没有可直接导入的课次（时间/地点待确认）'
-                    : '导入到日历（$importable 门）',
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

@@ -183,28 +183,22 @@ class _WeekTimetableState extends State<WeekTimetable> {
     }
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-      child: Card(
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildNavRow(),
-              const SizedBox(height: 2),
-              SizedBox(
-                height: _gridHeight(periodMap),
-                child: PageView.builder(
-                  controller: _pageController,
-                  onPageChanged: (page) => setState(() => _currentPage = page),
-                  itemBuilder: (context, page) =>
-                      _buildWeekPage(context, _weekStartOf(page), periodMap),
-                ),
-              ),
-            ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildNavRow(),
+          const SizedBox(height: 2),
+          SizedBox(
+            height: _gridHeight(periodMap),
+            child: PageView.builder(
+              controller: _pageController,
+              onPageChanged: (page) => setState(() => _currentPage = page),
+              itemBuilder: (context, page) =>
+                  _buildWeekPage(context, _weekStartOf(page), periodMap),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -500,15 +494,11 @@ class _DayColumn extends StatelessWidget {
               height: _WeekTimetableState.rowHeight,
               child: Container(
                 decoration: BoxDecoration(
+                  // 融入背景：普通天完全透明，仅今天列保留淡色底
                   color: isToday
-                      ? AppTheme.primary.withValues(alpha: 0.045)
-                      : const Color(0xFFFBFCFE),
+                      ? AppTheme.primary.withValues(alpha: 0.06)
+                      : Colors.transparent,
                   borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: isToday
-                        ? AppTheme.primary.withValues(alpha: 0.25)
-                        : AppTheme.border,
-                  ),
                 ),
               ),
             ),

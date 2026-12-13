@@ -5,12 +5,8 @@ import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/month_grid.dart';
 import '../widgets/schedule_tile.dart';
-import '../widgets/week_timetable.dart';
 
-/// 日历页的两种视图
-enum _CalendarView { month, timetable }
-
-/// 日历页：上方视图切换（月历 / 课表），月历模式再跟一段当日日程列表。
+/// 日历页（月历）：月历网格 + 当日日程列表。课表已拆分到独立的课表页签。
 ///
 /// 多选状态由 HomeScreen 持有：AppBar 上的「已选 N 项 / 删除」需要和列表共用同一份选中集合，
 /// 页面内部各持一份会出现"AppBar 显示 3 项、列表勾了 2 个"的错位。
@@ -51,9 +47,6 @@ class CalendarScreen extends StatefulWidget {
 class _CalendarScreenState extends State<CalendarScreen> {
   late DateTime _month;
   late DateTime _selected;
-
-  /// 默认月历，保证老用户进来看到的行为和以前完全一致
-  _CalendarView _view = _CalendarView.month;
 
   @override
   void initState() {
@@ -103,29 +96,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
         slivers: [
           if (widget.error != null)
             SliverToBoxAdapter(child: _Banner(error: widget.error)),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              child: Row(
-                children: [
-                  _ViewSwitcher(
-                    view: _view,
-                    onChanged: (value) => setState(() => _view = value),
-                  ),
-                  const Spacer(),
-                  if (widget.selectionMode)
-                    Text(
-                      '已选 ${widget.selectedIds.length} 项',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primary,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
           if (widget.selectionMode)
             SliverToBoxAdapter(
               child: Padding(
@@ -152,175 +122,103 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 ),
               ),
             ),
-          if (_view == _CalendarView.timetable)
-            SliverToBoxAdapter(
-              child: WeekTimetable(
-                schedules: widget.schedules,
-                onEdit: widget.onEdit,
-                selectionMode: widget.selectionMode,
-                selectedIds: widget.selectedIds,
-                onToggleSelect: widget.onToggleSelect,
-              ),
-            )
-          else ...[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            IconButton(
-                              onPressed: () => _changeMonth(-1),
-                              icon: const Icon(Icons.chevron_left),
-                              tooltip: '上个月',
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          IconButton(
+                            onPressed: () => _changeMonth(-1),
+                            icon: const Icon(Icons.chevron_left),
+                            tooltip: '上个月',
+                          ),
+                          Text(
+                            '${_month.year}年${_month.month}月',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
                             ),
-                            Text(
-                              '${_month.year}年${_month.month}月',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            IconButton(
-                              onPressed: () => _changeMonth(1),
-                              icon: const Icon(Icons.chevron_right),
-                              tooltip: '下个月',
-                            ),
-                            const Spacer(),
-                            TextButton(onPressed: _goToday, child: const Text('今天')),
-                          ],
-                        ),
-                        MonthGrid(
-                          month: _month,
-                          selectedDay: _selected,
-                          schedulesByDay: byDay,
-                          onSelect: (date) => setState(() => _selected = date),
-                        ),
-                      ],
-                    ),
+                          ),
+                          IconButton(
+                            onPressed: () => _changeMonth(1),
+                            icon: const Icon(Icons.chevron_right),
+                            tooltip: '下个月',
+                          ),
+                          const Spacer(),
+                          TextButton(onPressed: _goToday, child: const Text('今天')),
+                        ],
+                      ),
+                      MonthGrid(
+                        month: _month,
+                        selectedDay: _selected,
+                        schedulesByDay: byDay,
+                        onSelect: (date) => setState(() => _selected = date),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-                child: Row(
-                  children: [
-                    Text(
-                      Formatters.relativeDay(_selected),
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${Formatters.monthDay(_selected)} ${Formatters.weekday(_selected)}',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '${dayItems.length} 条日程',
-                      style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                    ),
-                  ],
-                ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+              child: Row(
+                children: [
+                  Text(
+                    Formatters.relativeDay(_selected),
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${Formatters.monthDay(_selected)} ${Formatters.weekday(_selected)}',
+                    style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '${dayItems.length} 条日程',
+                    style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  ),
+                ],
               ),
             ),
-            if (widget.loading && widget.schedules.isEmpty)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 40),
-                  child: Center(child: CircularProgressIndicator()),
-                ),
-              )
-            else if (dayItems.isEmpty)
-              SliverToBoxAdapter(child: _EmptyState(selected: _selected))
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-                sliver: SliverList.separated(
-                  itemCount: dayItems.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final schedule = dayItems[index];
-                    return ScheduleTile(
-                      schedule: schedule,
-                      selected: widget.selectedIds.contains(schedule.id),
-                      selectionMode: widget.selectionMode,
-                      // 多选模式下点击只切换选中，不打开编辑表单
-                      onTap: widget.selectionMode
-                          ? () => widget.onToggleSelect?.call(schedule)
-                          : () => widget.onEdit(schedule),
-                    );
-                  },
-                ),
+          ),
+          if (widget.loading && widget.schedules.isEmpty)
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 40),
+                child: Center(child: CircularProgressIndicator()),
               ),
-          ],
+            )
+          else if (dayItems.isEmpty)
+            SliverToBoxAdapter(child: _EmptyState(selected: _selected))
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+              sliver: SliverList.separated(
+                itemCount: dayItems.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final schedule = dayItems[index];
+                  return ScheduleTile(
+                    schedule: schedule,
+                    selected: widget.selectedIds.contains(schedule.id),
+                    selectionMode: widget.selectionMode,
+                    // 多选模式下点击只切换选中，不打开编辑表单
+                    onTap: widget.selectionMode
+                        ? () => widget.onToggleSelect?.call(schedule)
+                        : () => widget.onEdit(schedule),
+                  );
+                },
+              ),
+            ),
           const SliverToBoxAdapter(child: SizedBox(height: 96)),
         ],
-      ),
-    );
-  }
-}
-
-/// 「月历 / 课表」分段控件
-class _ViewSwitcher extends StatelessWidget {
-  const _ViewSwitcher({required this.view, required this.onChanged});
-
-  final _CalendarView view;
-  final ValueChanged<_CalendarView> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEDF1F8),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _segment('月历', _CalendarView.month, Icons.calendar_month_outlined),
-          _segment('课表', _CalendarView.timetable, Icons.grid_view_outlined),
-        ],
-      ),
-    );
-  }
-
-  Widget _segment(String label, _CalendarView value, IconData icon) {
-    final selected = view == value;
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () => onChanged(value),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? Colors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          boxShadow: selected
-              ? const [BoxShadow(color: Color(0x14000000), blurRadius: 4, offset: Offset(0, 1))]
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: selected ? AppTheme.primary : AppTheme.textMuted),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? AppTheme.primary : AppTheme.textMuted,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
