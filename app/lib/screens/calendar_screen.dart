@@ -85,9 +85,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
     final dayItems = [...(byDay[_selected] ?? const <Schedule>[])]
       ..sort((a, b) => a.startTime.compareTo(b.startTime));
 
-    // 全选是"全部日程"语义，所以判断依据是全部数据而不是当天列表
-    final allSelected = widget.schedules.isNotEmpty &&
-        widget.schedules.every((item) => widget.selectedIds.contains(item.id));
+    // 全选是"全部日程"语义，所以判断依据是全部数据而不是当天列表。
+    // 课程虚拟实例（负 id）不参与多选，只统计真实日程。
+    final selectableItems =
+        widget.schedules.where((item) => item.id > 0).toList();
+    final allSelected = selectableItems.isNotEmpty &&
+        selectableItems.every((item) => widget.selectedIds.contains(item.id));
 
     return RefreshIndicator(
       onRefresh: widget.onRefresh,
@@ -207,11 +210,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
                   final schedule = dayItems[index];
                   return ScheduleTile(
                     schedule: schedule,
-                    selected: widget.selectedIds.contains(schedule.id),
+                    selected: schedule.id > 0 &&
+                        widget.selectedIds.contains(schedule.id),
                     selectionMode: widget.selectionMode,
-                    // 多选模式下点击只切换选中，不打开编辑表单
+                    // 多选模式下点击只切换选中（课程实例不可多选），不打开编辑表单
                     onTap: widget.selectionMode
-                        ? () => widget.onToggleSelect?.call(schedule)
+                        ? (schedule.id > 0
+                            ? () => widget.onToggleSelect?.call(schedule)
+                            : null)
                         : () => widget.onEdit(schedule),
                   );
                 },

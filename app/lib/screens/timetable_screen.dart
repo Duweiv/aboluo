@@ -4,26 +4,32 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../models/course.dart';
 import '../models/schedule.dart';
+import '../services/course_store.dart';
 import '../services/local_schedule_store.dart';
 import '../services/local_settings_store.dart';
 import '../services/timetable_core.dart';
 import '../services/timetable_parser.dart';
 import '../services/weeks.dart';
 import '../theme/app_theme.dart';
+import '../widgets/course_form_sheet.dart';
+import '../widgets/schedule_form_sheet.dart';
 import '../widgets/week_timetable.dart';
 
 /// 课表页：周课表为主体，导入课表入口在 AppBar 右上角图标，
 /// 点击后以底部弹层完成 选 PDF → 解析核对 → 导入 的完整流程。
 ///
+/// 点空白节次格子可新建课程或日程；课程实体点击后整门课编辑。
 /// 多选状态由 HomeScreen 持有，与月历页共用同一套选中集合。
 class TimetableScreen extends StatefulWidget {
   const TimetableScreen({
     super.key,
     required this.schedules,
+    required this.courses,
     required this.onEdit,
     required this.store,
-    required this.termStartLoader,
+    required this.courseStore,
     required this.onSaved,
     this.selectionMode = false,
     this.selectedIds = const <int>{},
@@ -32,12 +38,13 @@ class TimetableScreen extends StatefulWidget {
   });
 
   final List<Schedule> schedules;
+
+  /// 课程实体（课表按周次筛选渲染，点课程块整门编辑）
+  final List<Course> courses;
   final ValueChanged<Schedule> onEdit;
 
   final LocalScheduleStore store;
-
-  /// 读取"第 1 周起始日期"（学期设置里配置）
-  final Future<DateTime?> Function() termStartLoader;
+  final CourseStore courseStore;
 
   /// 入库成功后通知外层刷新课表
   final Future<void> Function() onSaved;
@@ -67,8 +74,7 @@ class TimetableScreenState extends State<TimetableScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (sheetContext) => _ImportSheet(
-        store: widget.store,
-        termStartLoader: widget.termStartLoader,
+        courseStore: widget.courseStore,
         onSaved: widget.onSaved,
       ),
     );
@@ -77,13 +83,92 @@ class TimetableScreenState extends State<TimetableScreen> {
   /// 点击 AppBar 左上角标题时由外层调用：课表回到本周
   void goToThisWeek() => _weekKey.currentState?.goToThisWeek();
 
+  /// 点击空白节次格子：弹窗选择新建课程或新建日程（预填日期与节次时间）
+  Future<void> _onEmptyCellTap(DateTime day, int period) async {
+    if (widget.selectionMode) return;
+    final periodMap = await LocalSettingsStore.resolvePeriodMap();
+    final entry = periodMap[period];
+    if (!mounted) return;
+    if (entry == null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('节次 $period 没有配置时间，请先到设置里补全')));
+      return;
+    }
+
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.class_outlined, color: AppTheme.primary),
+              title: const Text('新建课程', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('按周次循环，出现在每周课表里',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+              onTap: () => Navigator.pop(sheetContext, 'course'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.event_outlined, color: AppTheme.primary),
+              title: const Text('新建日程', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text('只安排这一天',
+                  style: const TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+              onTap: () => Navigator.pop(sheetContext, 'schedule'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    if (choice == 'course') {
+      final saved = await CourseFormSheet.show(
+        context,
+        store: widget.courseStore,
+        periodMap: periodMap,
+        prefillWeekday: day.weekday,
+        prefillPeriod: period,
+      );
+      if (saved == true) await widget.onSaved();
+    } else if (choice == 'schedule') {
+      final saved = await ScheduleFormSheet.show(
+        context,
+        store: widget.store,
+        defaultStart: combineDateTime(day, entry.$1),
+        defaultEnd: combineDateTime(day, entry.$2),
+      );
+      if (saved == true) await widget.onSaved();
+    }
+  }
+
+  /// 点击课程块：整门课编辑
+  Future<void> _onEditCourse(Course course) async {
+    final periodMap = await LocalSettingsStore.resolvePeriodMap();
+    if (!mounted) return;
+    final saved = await CourseFormSheet.show(
+      context,
+      store: widget.courseStore,
+      periodMap: periodMap,
+      course: course,
+    );
+    if (saved == true) await widget.onSaved();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isEmpty = widget.schedules.isEmpty && widget.courses.isEmpty;
     return ListView(
       // 左侧 0：让课表时间列紧贴屏幕左边缘（WeekTimetable 内部自带右留白）
       padding: const EdgeInsets.fromLTRB(0, 6, 0, 24),
       children: [
-        if (widget.schedules.isEmpty)
+        if (isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Column(
@@ -96,7 +181,7 @@ class TimetableScreenState extends State<TimetableScreen> {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  '点击右上角「导入课表」，从教务系统课表 PDF 导入',
+                  '点击右上角「导入课表」或直接点课表空白格子添加',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
                 ),
@@ -106,11 +191,14 @@ class TimetableScreenState extends State<TimetableScreen> {
         WeekTimetable(
           key: _weekKey,
           schedules: widget.schedules,
+          courses: widget.courses,
           onEdit: widget.onEdit,
           selectionMode: widget.selectionMode,
           selectedIds: widget.selectedIds,
           onToggleSelect: widget.onToggleSelect,
           onHeaderChanged: widget.onHeaderChanged,
+          onEmptyCellTap: _onEmptyCellTap,
+          onEditCourse: _onEditCourse,
         ),
         const SizedBox(height: 96),
       ],
@@ -118,18 +206,14 @@ class TimetableScreenState extends State<TimetableScreen> {
   }
 }
 
-/// 「导入课表」底部弹层：选择教务课表 PDF → 解析核对 → 导入到日历。
+/// 「导入课表」底部弹层：选择教务课表 PDF → 解析核对 → 导入为课程。
 class _ImportSheet extends StatefulWidget {
   const _ImportSheet({
-    required this.store,
-    required this.termStartLoader,
+    required this.courseStore,
     required this.onSaved,
   });
 
-  final LocalScheduleStore store;
-
-  /// 读取"第 1 周起始日期"（学期设置里配置）
-  final Future<DateTime?> Function() termStartLoader;
+  final CourseStore courseStore;
 
   /// 入库成功后通知外层刷新课表
   final Future<void> Function() onSaved;
@@ -184,7 +268,7 @@ class _ImportSheetState extends State<_ImportSheet> {
             ),
             const SizedBox(height: 4),
             const Text(
-              '选择教务系统导出的课表 PDF，解析核对后按周展开为日程',
+              '选择教务系统导出的课表 PDF，解析核对后按课程导入',
               style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
             ),
             const SizedBox(height: 12),
@@ -297,7 +381,7 @@ class _ImportSheetState extends State<_ImportSheet> {
     }
   }
 
-  /// 把核对过的课表行展开导入（周次 × 星期 × 钟点 → 一条条日程）
+  /// 把核对过的课表行导入为课程实体（一门课一份，不再按周展开成散日程）
   Future<void> _importTimetable() async {
     final parse = _timetable;
     if (parse == null || parse.rows.isEmpty) return;
@@ -308,11 +392,11 @@ class _ImportSheetState extends State<_ImportSheet> {
     });
 
     try {
-      final termStart = await widget.termStartLoader();
       final rows = parse.rows.map(_toRowInput).toList();
-      final outcome = await widget.store.importTimetableRows(
+      final periodMap = await LocalSettingsStore.resolvePeriodMap();
+      final outcome = await widget.courseStore.importCourses(
         rows,
-        termStart: termStart,
+        periodMap: periodMap,
         sourceFilename: _pickedFile?.name,
       );
       if (!mounted) return;
@@ -322,7 +406,7 @@ class _ImportSheetState extends State<_ImportSheet> {
           ? ''
           : '；跳过 ${outcome.skipped.length} 项（${outcome.skipped.map((e) => e.reason).toSet().join('、')}）';
       final message =
-          '导入完成：新增 ${outcome.created} 条，重复 ${outcome.duplicates} 条$skipSummary';
+          '导入完成：新增 ${outcome.created} 门课程，重复 ${outcome.duplicates} 门$skipSummary';
       // 先发 SnackBar 再关弹层：pop 之后弹层 context 会被卸载
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -600,7 +684,7 @@ class _TimetableCard extends StatelessWidget {
           label: Text(
             importable == 0
                 ? '没有可直接导入的课次（时间/地点待确认）'
-                : '导入到日历（$importable 门）',
+                : '导入课程（$importable 门）',
           ),
         ),
       ],

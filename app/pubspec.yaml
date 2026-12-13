@@ -1,7 +1,7 @@
 name: schedule_extract_app
 description: 文本日程提取系统 · 纯离线 Flutter 客户端（本地存储 + 本地提取，无后端）
 publish_to: 'none'
-version: 2.0.0+2
+version: 2.1.0+3
 
 environment:
   # 代码用到了 Color.withValues / CardThemeData 等 3.27 之后才稳定的 API

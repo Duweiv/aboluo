@@ -2,7 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:schedule_extract_app/models/extraction.dart';
 import 'package:schedule_extract_app/models/schedule.dart';
+import 'package:schedule_extract_app/services/course_store.dart';
 import 'package:schedule_extract_app/services/local_schedule_store.dart';
+import 'package:schedule_extract_app/services/local_settings_store.dart';
 import 'package:schedule_extract_app/services/weeks.dart';
 
 void main() {
@@ -128,31 +130,12 @@ void main() {
       expect(await store.getAll(), hasLength(1));
     });
 
-    test('importTimetableRows 缺锚点时整体跳过', () async {
+    test('importCourses 缺时间/地点的行逐行跳过', () async {
       SharedPreferences.setMockInitialValues(freshPrefs());
-      final store = LocalScheduleStore();
+      final store = CourseStore();
+      final periodMap = await LocalSettingsStore.resolvePeriodMap();
 
-      final outcome = await store.importTimetableRows(
-        [const TimetableRowInput(
-          title: '高等数学',
-          weekday: 1,
-          startTime: '10:00',
-          endTime: '11:40',
-          location: 'A301',
-        )],
-        termStart: null,
-      );
-      expect(outcome.created, 0);
-      expect(outcome.skipped, hasLength(1));
-      expect(outcome.skipped.first.reason, contains('未配置第 1 周起始日期'));
-    });
-
-    test('importTimetableRows 缺时间/地点的行逐行跳过', () async {
-      SharedPreferences.setMockInitialValues(freshPrefs());
-      final store = LocalScheduleStore();
-      final termStart = DateTime(2026, 3, 2);
-
-      final outcome = await store.importTimetableRows(
+      final outcome = await store.importCourses(
         [
           const TimetableRowInput(
             title: '无时间课',
@@ -173,22 +156,22 @@ void main() {
             location: '未排地点',
           ),
         ],
-        termStart: termStart,
+        periodMap: periodMap,
       );
       expect(outcome.created, 0);
       expect(outcome.skipped, hasLength(3));
     });
 
-    test('importTimetableRows 展开周次 × 星期 × 钟点且幂等', () async {
+    test('importCourses 按课程导入且幂等（不再按周展开）', () async {
       SharedPreferences.setMockInitialValues(freshPrefs());
-      final store = LocalScheduleStore();
-      final termStart = DateTime(2026, 3, 2); // 周一
+      final store = CourseStore();
+      final periodMap = await LocalSettingsStore.resolvePeriodMap();
 
       final rows = [
         const TimetableRowInput(
           title: '高等数学',
           weekday: 1,
-          startTime: '10:00',
+          startTime: '10:05',
           endTime: '11:40',
           location: '教学楼A301',
           teacher: '张老师',
@@ -206,23 +189,33 @@ void main() {
               ))
           .toList();
 
-      final outcome = await store.importTimetableRows(rowsWithWeeks, termStart: termStart);
-      // 1-2 周 × 周一 → 2 条
-      expect(outcome.occurrences, 2);
-      expect(outcome.created, 2);
+      final outcome = await store.importCourses(
+        rowsWithWeeks,
+        periodMap: periodMap,
+      );
+      // 一门课只落一条，不再按周展开
+      expect(outcome.occurrences, 1);
+      expect(outcome.created, 1);
       expect(outcome.skipped, isEmpty);
 
       final all = await store.getAll();
-      expect(all, hasLength(2));
-      expect(all[0].startTime, DateTime(2026, 3, 2, 10, 0));
-      expect(all[1].startTime, DateTime(2026, 3, 9, 10, 0));
+      expect(all, hasLength(1));
+      expect(all[0].title, '高等数学');
+      expect(all[0].weekday, 1);
+      expect(all[0].startPeriod, 3);
+      expect(all[0].endPeriod, 4);
+      expect(all[0].weeksSpec.weeks, [1, 2]);
       expect(all[0].location, '教学楼A301');
-      expect(all[0].notes, contains('张老师'));
+      expect(all[0].teacher, '张老师');
 
-      // 再导入一次：全部算重复
-      final again = await store.importTimetableRows(rowsWithWeeks, termStart: termStart);
+      // 再导入一次：算重复，不新增
+      final again = await store.importCourses(
+        rowsWithWeeks,
+        periodMap: periodMap,
+      );
       expect(again.created, 0);
-      expect(again.duplicates, 2);
+      expect(again.duplicates, 1);
+      expect(await store.getAll(), hasLength(1));
     });
   });
 }

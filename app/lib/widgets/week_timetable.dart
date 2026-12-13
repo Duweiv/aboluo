@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../models/course.dart';
 import '../models/schedule.dart';
+import '../services/course_expansion.dart';
 import '../services/local_settings_store.dart';
 import '../services/period_placement.dart';
 import '../theme/app_theme.dart';
@@ -56,21 +58,34 @@ class WeekHeaderInfo {
 /// 行模型见 `services/period_placement.dart`；配色按课名（[courseBlockColor]）。
 /// 组件整体是一个固定高度的盒子（放进外层滚动列表），横向翻页由
 /// [PageView] 承担，初始页对应"本周所在周"。
+///
+/// 数据源是两类：真实日程（[schedules]，按日期筛选）与课程实体
+/// （[courses]，按周次筛选后虚拟展开成当天实例）。课程块点击走
+/// [onEditCourse]，空格子点击走 [onEmptyCellTap]。
 class WeekTimetable extends StatefulWidget {
   const WeekTimetable({
     super.key,
     required this.schedules,
     required this.onEdit,
+    this.courses = const <Course>[],
     this.selectionMode = false,
     this.selectedIds = const <int>{},
     this.onToggleSelect,
     this.onHeaderChanged,
+    this.onEmptyCellTap,
+    this.onEditCourse,
   });
 
   final List<Schedule> schedules;
 
+  /// 课程实体（按所看周的周次筛选后渲染）
+  final List<Course> courses;
+
   /// 非多选模式下点击课程块的回调
   final ValueChanged<Schedule> onEdit;
+
+  /// 点击课程块上的课程实体时回调（id 为负的虚拟日程）
+  final ValueChanged<Course>? onEditCourse;
 
   /// 多选模式：点击课程块切换选中，而不是打开编辑
   final bool selectionMode;
@@ -81,6 +96,9 @@ class WeekTimetable extends StatefulWidget {
 
   /// 左上角标题（周次 + 今天日期）变化时回调，翻页/初始化后触发
   final ValueChanged<WeekHeaderInfo>? onHeaderChanged;
+
+  /// 点击空白节次格子回调（该格所在日期 + 节次号）；多选模式下不触发
+  final void Function(DateTime day, int period)? onEmptyCellTap;
 
   /// 同一位置重叠的课达到这个数时折叠成「N 门课」。
   static const int collapseThreshold = 3;
@@ -236,6 +254,25 @@ class WeekTimetableState extends State<WeekTimetable> {
         .where((item) =>
             !item.startTime.isBefore(weekStart) && item.startTime.isBefore(weekEnd))
         .toList();
+
+    // 课程实体：按所看周的周次筛选，虚拟展开成本周各天的上课实例
+    final weekNo = _weekNoOf(weekStart);
+    final weekCourses = weekNo == null
+        ? const <Course>[]
+        : widget.courses.where((c) => c.weeksSpec.weeks.contains(weekNo)).toList();
+    final courseById = <int, Course>{
+      for (final course in weekCourses) course.id: course,
+    };
+    for (var day = 0; day < 7; day++) {
+      final date = weekStart.add(Duration(days: day));
+      for (final course in weekCourses) {
+        if (course.weekday != day + 1) continue;
+        final occurrence =
+            courseOccurrenceOn(course, date, _termStart, periodMap);
+        if (occurrence != null) weekItems.add(occurrence);
+      }
+    }
+
     final placedDays = placeWeek(weekItems, periodMap);
     final rowCount = rowCountFor(periodMap, placedDays.expand((day) => day));
     final today = _today();
@@ -287,6 +324,9 @@ class WeekTimetableState extends State<WeekTimetable> {
                       selectedIds: widget.selectedIds,
                       onToggleSelect: widget.onToggleSelect,
                       onEdit: widget.onEdit,
+                      onEditCourse: widget.onEditCourse,
+                      courseById: courseById,
+                      onEmptyCellTap: widget.onEmptyCellTap,
                       onShowAggregate: _showAggregateDialog,
                     ),
                   ),
@@ -340,7 +380,7 @@ class WeekTimetableState extends State<WeekTimetable> {
                       ].join(' · '),
                       style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
                     ),
-                    trailing: widget.selectionMode
+                    trailing: widget.selectionMode && item.id > 0
                         ? Icon(
                             widget.selectedIds.contains(item.id)
                                 ? Icons.check_circle
@@ -353,11 +393,20 @@ class WeekTimetableState extends State<WeekTimetable> {
                         : const Icon(Icons.edit_outlined,
                             size: 16, color: Color(0xFFC3C9D6)),
                     onTap: () {
-                      if (widget.selectionMode) {
+                      if (widget.selectionMode && item.id > 0) {
                         widget.onToggleSelect?.call(item);
                       } else {
                         Navigator.of(dialogContext).pop();
-                        widget.onEdit(item);
+                        if (item.id < 0) {
+                          final course = widget.courses
+                              .where((c) => c.id == -item.id)
+                              .toList();
+                          if (course.isNotEmpty) {
+                            widget.onEditCourse?.call(course.first);
+                          }
+                        } else {
+                          widget.onEdit(item);
+                        }
                       }
                     },
                   ),
@@ -404,7 +453,7 @@ class _TimeLabels extends StatelessWidget {
                       color: AppTheme.textMuted,
                     ),
                   ),
-                  if (periodMap.containsKey(period))
+                  if (periodMap.containsKey(period)) ...[
                     Text(
                       periodMap[period]!.$1,
                       style: const TextStyle(
@@ -413,6 +462,16 @@ class _TimeLabels extends StatelessWidget {
                         color: Color(0xFF9AA3B5),
                       ),
                     ),
+                    // WakeUp 式：每节同时标注结束时刻
+                    Text(
+                      periodMap[period]!.$2,
+                      style: const TextStyle(
+                        fontSize: 8,
+                        height: 1.15,
+                        color: Color(0xFF9AA3B5),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -422,7 +481,7 @@ class _TimeLabels extends StatelessWidget {
   }
 }
 
-/// 一天的列：节次行底格 + 课程块（重叠时切列，≥3 门折叠）。
+/// 一天的列：节次行底格（可点空格添加）+ 课程块（重叠时切列，≥3 门折叠）。
 class _DayColumn extends StatelessWidget {
   const _DayColumn({
     required this.width,
@@ -434,7 +493,10 @@ class _DayColumn extends StatelessWidget {
     required this.selectedIds,
     required this.onToggleSelect,
     required this.onEdit,
+    required this.courseById,
     required this.onShowAggregate,
+    this.onEditCourse,
+    this.onEmptyCellTap,
   });
 
   /// 列宽（页内 LayoutBuilder 算好后传入）
@@ -447,6 +509,13 @@ class _DayColumn extends StatelessWidget {
   final Set<int> selectedIds;
   final ValueChanged<Schedule>? onToggleSelect;
   final ValueChanged<Schedule> onEdit;
+
+  /// 本页出现的课程实体（虚拟日程 id → 课程），用于把负 id 点击分流到课程编辑
+  final Map<int, Course> courseById;
+  final ValueChanged<Course>? onEditCourse;
+
+  /// 点击空白节次格子（日期 + 节次）
+  final void Function(DateTime day, int period)? onEmptyCellTap;
   final ValueChanged<List<Schedule>> onShowAggregate;
 
   double _topOf(int period) =>
@@ -454,6 +523,22 @@ class _DayColumn extends StatelessWidget {
 
   double _heightOf(int span) =>
       span * WeekTimetableState.rowHeight + (span - 1) * WeekTimetableState.rowGap;
+
+  /// 点击课程块：课程实体走 [onEditCourse]，多选模式下只切真实日程的选中态
+  void _handleBlockTap(Schedule schedule) {
+    if (schedule.id < 0) {
+      if (!selectionMode) {
+        final course = courseById[-schedule.id];
+        if (course != null) onEditCourse?.call(course);
+      }
+      return;
+    }
+    if (selectionMode) {
+      onToggleSelect?.call(schedule);
+    } else {
+      onEdit(schedule);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -464,20 +549,25 @@ class _DayColumn extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // 节次行底格
+          // 节次行底格：点击空白处添加课程/日程
           for (var period = 1; period <= rowCount; period++)
             Positioned(
               top: _topOf(period),
               left: 0,
               right: 0,
               height: WeekTimetableState.rowHeight,
-              child: Container(
-                decoration: BoxDecoration(
-                  // 融入背景：普通天完全透明，仅今天列保留淡色底
-                  color: isToday
-                      ? AppTheme.primary.withValues(alpha: 0.06)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(6),
+              child: GestureDetector(
+                // 课程块叠在底格上方并自行消费点击，这里只收到空白区域
+                onTap:
+                    selectionMode ? null : () => onEmptyCellTap?.call(date, period),
+                child: Container(
+                  decoration: BoxDecoration(
+                    // 融入背景：普通天完全透明，仅今天列保留淡色底
+                    color: isToday
+                        ? AppTheme.primary.withValues(alpha: 0.06)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
                 ),
               ),
             ),
@@ -511,7 +601,9 @@ class _DayColumn extends StatelessWidget {
           child: _CollapsedBadge(
             count: cluster.length,
             marked: selectionMode &&
-                cluster.every((c) => selectedIds.contains(c.schedule.id)),
+                cluster
+                    .where((c) => c.schedule.id > 0)
+                    .every((c) => selectedIds.contains(c.schedule.id)),
             locations: _locationSummary(cluster.map((c) => c.schedule)),
             onTap: () => onShowAggregate(cluster.map((c) => c.schedule).toList()),
           ),
@@ -528,17 +620,11 @@ class _DayColumn extends StatelessWidget {
             widthFraction: fraction,
             child: InkWell(
               borderRadius: BorderRadius.circular(6),
-              onTap: () {
-                if (selectionMode) {
-                  onToggleSelect?.call(schedule);
-                } else {
-                  onEdit(schedule);
-                }
-              },
+              onTap: () => _handleBlockTap(schedule),
               child: _CourseBlock(
                 schedule: schedule,
                 color: courseBlockColor(schedule.title),
-                selected: selectedIds.contains(schedule.id),
+                selected: schedule.id > 0 && selectedIds.contains(schedule.id),
               ),
             ),
           ));
@@ -592,11 +678,20 @@ class _CourseBlock extends StatelessWidget {
   final Color color;
   final bool selected;
 
+  // WakeUp 式排版：课名优先占据全部可用空间（自由换行），地点紧随其后。
+  // 行数按块的实际高度精确计算，超出部分直接裁剪——不出现省略号，
+  // 也不会因为文字超出块边界而画出溢出条纹。
+  static const double _titleLineHeight = 10 * 1.15;
+  static const double _locationLineHeight = 8.5 * 1.15;
+  static const double _checkIconHeight = 11;
+
   @override
   Widget build(BuildContext context) {
     final location = schedule.location?.trim() ?? '';
+    final locationText = location.isEmpty ? '地点待确认' : location;
     return Container(
-      padding: const EdgeInsets.fromLTRB(3, 2, 3, 2),
+      clipBehavior: Clip.hardEdge,
+      padding: const EdgeInsets.fromLTRB(2.5, 1.5, 2.5, 1.5),
       decoration: BoxDecoration(
         color: color,
         borderRadius: BorderRadius.circular(6),
@@ -605,37 +700,62 @@ class _CourseBlock extends StatelessWidget {
           width: 1.4,
         ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (selected)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 1),
-              child: Icon(Icons.check_circle, size: 10, color: Colors.white),
-            ),
-          Text(
-            schedule.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 10.5,
-              height: 1.15,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
-          ),
-          Text(
-            location.isEmpty ? '地点待确认' : location,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 9,
-              height: 1.1,
-              color: Colors.white.withValues(alpha: 0.85),
-            ),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final contentHeight = constraints.maxHeight -
+              3 - // 上下内边距
+              (selected ? _checkIconHeight : 0);
+          // 地点最多 2 行：放不下 1 行时只显示课名
+          final int locationLines;
+          if (contentHeight < _titleLineHeight + _locationLineHeight) {
+            locationLines = 0;
+          } else if (contentHeight >=
+              _titleLineHeight + 2 * _locationLineHeight) {
+            locationLines = 2;
+          } else {
+            locationLines = 1;
+          }
+          final titleLines = ((contentHeight -
+                      locationLines * _locationLineHeight) /
+                  _titleLineHeight)
+              .floor()
+              .clamp(1, 30);
+          return Column(
+            mainAxisSize: MainAxisSize.max,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (selected)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 1),
+                  child: Icon(Icons.check_circle, size: 10, color: Colors.white),
+                ),
+              Text(
+                schedule.title,
+                maxLines: titleLines,
+                overflow: TextOverflow.clip,
+                softWrap: true,
+                style: const TextStyle(
+                  fontSize: 10,
+                  height: 1.15,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+              if (locationLines > 0)
+                Text(
+                  locationText,
+                  maxLines: locationLines,
+                  overflow: TextOverflow.clip,
+                  softWrap: true,
+                  style: TextStyle(
+                    fontSize: 8.5,
+                    height: 1.15,
+                    color: Colors.white.withValues(alpha: 0.88),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -752,7 +872,8 @@ class _HeaderCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isToday = date == today;
-    const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    // WakeUp 式极简表头：星期精简为一个汉字（一/二/…/日），日期只留日号
+    const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
     return Column(
       mainAxisSize: MainAxisSize.min,
       mainAxisAlignment: MainAxisAlignment.center,
@@ -760,13 +881,13 @@ class _HeaderCell extends StatelessWidget {
         Text(
           weekdays[date.weekday - 1],
           style: TextStyle(
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
             color: isToday ? AppTheme.primary : AppTheme.textMuted,
           ),
         ),
         Text(
-          '${date.month}/${date.day}',
+          '${date.day}',
           style: TextStyle(
             fontSize: 9,
             height: 1.2,
