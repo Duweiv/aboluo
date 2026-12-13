@@ -28,6 +28,7 @@ class TimetableScreen extends StatefulWidget {
     this.selectionMode = false,
     this.selectedIds = const <int>{},
     this.onToggleSelect,
+    this.onHeaderChanged,
   });
 
   final List<Schedule> schedules;
@@ -46,11 +47,16 @@ class TimetableScreen extends StatefulWidget {
   final Set<int> selectedIds;
   final ValueChanged<Schedule>? onToggleSelect;
 
+  /// 课表左上角标题（周次 + 今天日期）变化时回调，透传给外层 AppBar
+  final ValueChanged<WeekHeaderInfo>? onHeaderChanged;
+
   @override
   State<TimetableScreen> createState() => TimetableScreenState();
 }
 
 class TimetableScreenState extends State<TimetableScreen> {
+  final GlobalKey<WeekTimetableState> _weekKey = GlobalKey<WeekTimetableState>();
+
   /// 打开「导入课表」底部弹层（AppBar 图标触发）
   void openImportSheet() {
     showModalBottomSheet<void>(
@@ -68,10 +74,14 @@ class TimetableScreenState extends State<TimetableScreen> {
     );
   }
 
+  /// 点击 AppBar 左上角标题时由外层调用：课表回到本周
+  void goToThisWeek() => _weekKey.currentState?.goToThisWeek();
+
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(6, 6, 6, 24),
+      // 左侧 0：让课表时间列紧贴屏幕左边缘（WeekTimetable 内部自带右留白）
+      padding: const EdgeInsets.fromLTRB(0, 6, 0, 24),
       children: [
         if (widget.schedules.isEmpty)
           Padding(
@@ -94,11 +104,13 @@ class TimetableScreenState extends State<TimetableScreen> {
             ),
           ),
         WeekTimetable(
+          key: _weekKey,
           schedules: widget.schedules,
           onEdit: widget.onEdit,
           selectionMode: widget.selectionMode,
           selectedIds: widget.selectedIds,
           onToggleSelect: widget.onToggleSelect,
+          onHeaderChanged: widget.onHeaderChanged,
         ),
         const SizedBox(height: 96),
       ],

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/schedule.dart';
+import '../theme/app_theme.dart';
 import '../services/export_service.dart';
 import '../services/ics_builder.dart';
 import '../services/local_schedule_store.dart';
@@ -29,6 +30,10 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Schedule> _schedules = const [];
   bool _loading = true;
   String? _error;
+
+  // 课表页左上角标题（周次 + 今天日期），由 WeekTimetable 初始化/翻页时上报
+  String _timetableWeekText = '';
+  String _timetableDateText = '';
 
   // 多选批量删除的状态放在这里：AppBar 的「已选 N 项 / 删除」和日历列表必须共用同一份，
   // 否则删除范围和界面上看到的勾选会不一致。
@@ -221,7 +226,39 @@ class _HomeScreenState extends State<HomeScreen> {
                 tooltip: '退出多选',
               )
             : null,
-        title: Text(_selectionMode ? '已选 ${_selectedIds.length} 项' : _titles[_index]),
+        title: _selectionMode
+            // 选择模式下显示「已选 N 项」，两页签共用
+            ? Text('已选 ${_selectedIds.length} 项')
+            : (_index == 1 && _timetableWeekText.isNotEmpty)
+                // 课表页：WakeUp 式左上角「周次 + 今天日期」，点击回到本周
+                ? GestureDetector(
+                    onTap: () => _timetableKey.currentState?.goToThisWeek(),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _timetableWeekText,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF1F2937),
+                            height: 1.15,
+                          ),
+                        ),
+                        Text(
+                          _timetableDateText,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.textMuted,
+                            height: 1.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : Text(_titles[_index]),
         actions: _selectionMode
             ? [
                 TextButton(
@@ -290,6 +327,14 @@ class _HomeScreenState extends State<HomeScreen> {
             selectionMode: _selectionMode,
             selectedIds: _selectedIds,
             onToggleSelect: _toggleSelect,
+            // 课表翻页时更新 AppBar 左上角的周次标题
+            onHeaderChanged: (info) {
+              if (!mounted) return;
+              setState(() {
+                _timetableWeekText = info.weekText;
+                _timetableDateText = info.dateText;
+              });
+            },
           ),
           ExtractScreen(
             store: _store,

@@ -43,6 +43,14 @@ String stripTitleDecorations(String raw) {
   return title.replaceAll(RegExp(r'\s+'), '');
 }
 
+/// 课表左上角标题信息：周次文本（如「第 14 周 周六」）+ 日期文本（固定今天）。
+class WeekHeaderInfo {
+  const WeekHeaderInfo({required this.weekText, required this.dateText});
+
+  final String weekText;
+  final String dateText;
+}
+
 /// WakeUp 式周课表：固定节次行、课程块跨节次、左右滑动按周切换。
 ///
 /// 行模型见 `services/period_placement.dart`；配色按课名（[courseBlockColor]）。
@@ -56,6 +64,7 @@ class WeekTimetable extends StatefulWidget {
     this.selectionMode = false,
     this.selectedIds = const <int>{},
     this.onToggleSelect,
+    this.onHeaderChanged,
   });
 
   final List<Schedule> schedules;
@@ -70,14 +79,17 @@ class WeekTimetable extends StatefulWidget {
 
   final ValueChanged<Schedule>? onToggleSelect;
 
+  /// 左上角标题（周次 + 今天日期）变化时回调，翻页/初始化后触发
+  final ValueChanged<WeekHeaderInfo>? onHeaderChanged;
+
   /// 同一位置重叠的课达到这个数时折叠成「N 门课」。
   static const int collapseThreshold = 3;
 
   @override
-  State<WeekTimetable> createState() => _WeekTimetableState();
+  State<WeekTimetable> createState() => WeekTimetableState();
 }
 
-class _WeekTimetableState extends State<WeekTimetable> {
+class WeekTimetableState extends State<WeekTimetable> {
   static const double rowHeight = 54;
   static const double rowGap = 3;
   static const double _timeColWidth = 38;
@@ -110,6 +122,7 @@ class _WeekTimetableState extends State<WeekTimetable> {
       _periodMap = periodMap;
       _termStart = termStart;
     });
+    _emitHeader();
   }
 
   // ------------------------------------------------------------------ //
@@ -132,15 +145,8 @@ class _WeekTimetableState extends State<WeekTimetable> {
     return base.add(Duration(days: 7 * (page - _initialPage)));
   }
 
-  void _shiftPage(int delta) {
-    _pageController.animateToPage(
-      _currentPage + delta,
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  void _goThisWeek() {
+  /// 点击左上角标题时由外部调用：回到本周
+  void goToThisWeek() {
     if (_currentPage == _initialPage) return;
     _pageController.animateToPage(
       _initialPage,
@@ -149,23 +155,38 @@ class _WeekTimetableState extends State<WeekTimetable> {
     );
   }
 
-  /// 周标签：有学期起点时显示「第 N 周 · 日期范围」，否则只显示范围。
-  String _weekLabel(DateTime weekStart) {
-    final weekEnd = weekStart.add(const Duration(days: 6));
-    final crossYear = weekEnd.year != weekStart.year;
-    final range = '${weekStart.month}/${weekStart.day}'
-        ' - '
-        '${crossYear ? "${weekEnd.year}/" : ""}${weekEnd.month}/${weekEnd.day}';
+  /// 页码对应周的周次号（1..30），未配置学期起点或越界时返回 null
+  int? _weekNoOf(DateTime weekStart) {
     final term = _termStart;
-    if (term != null) {
-      final termMonday = _mondayOf(term);
-      final diffDays = weekStart.difference(termMonday).inDays;
-      if (diffDays >= 0 && diffDays % 7 == 0) {
-        final weekNo = diffDays ~/ 7 + 1;
-        if (weekNo >= 1 && weekNo <= 30) return '第 $weekNo 周 · $range';
-      }
+    if (term == null) return null;
+    final termMonday = _mondayOf(term);
+    final diffDays = weekStart.difference(termMonday).inDays;
+    if (diffDays >= 0 && diffDays % 7 == 0) {
+      final weekNo = diffDays ~/ 7 + 1;
+      if (weekNo >= 1 && weekNo <= 30) return weekNo;
     }
-    return range;
+    return null;
+  }
+
+  /// 把当前页的周次 + 今天日期上报给外层（AppBar 左上角标题）。
+  /// 日期固定显示今天；周次跟随所看周，非本周时追加「（非本周）」。
+  void _emitHeader() {
+    final onHeaderChanged = widget.onHeaderChanged;
+    if (onHeaderChanged == null) return;
+    final weekStart = _weekStartOf(_currentPage);
+    final isThisWeek = _mondayOf(_today()) == weekStart;
+    final today = _today();
+    final weekNo = _weekNoOf(weekStart);
+    final weekPart = weekNo != null
+        ? '第 $weekNo 周${isThisWeek ? '' : '（非本周）'}'
+        : (isThisWeek ? null : '非本周');
+    onHeaderChanged(WeekHeaderInfo(
+      weekText: [
+        if (weekPart != null) weekPart,
+        Formatters.weekday(today),
+      ].join(' '),
+      dateText: '${today.year}/${today.month}/${today.day}',
+    ));
   }
 
   // ------------------------------------------------------------------ //
@@ -182,23 +203,19 @@ class _WeekTimetableState extends State<WeekTimetable> {
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildNavRow(),
-          const SizedBox(height: 2),
-          SizedBox(
-            height: _gridHeight(periodMap),
-            child: PageView.builder(
-              controller: _pageController,
-              onPageChanged: (page) => setState(() => _currentPage = page),
-              itemBuilder: (context, page) =>
-                  _buildWeekPage(context, _weekStartOf(page), periodMap),
-            ),
-          ),
-        ],
+      // 左侧紧贴屏幕边缘，时间列不再留外边距
+      padding: const EdgeInsets.fromLTRB(0, 8, 10, 0),
+      child: SizedBox(
+        height: _gridHeight(periodMap),
+        child: PageView.builder(
+          controller: _pageController,
+          onPageChanged: (page) {
+            setState(() => _currentPage = page);
+            _emitHeader();
+          },
+          itemBuilder: (context, page) =>
+              _buildWeekPage(context, _weekStartOf(page), periodMap),
+        ),
       ),
     );
   }
@@ -207,49 +224,6 @@ class _WeekTimetableState extends State<WeekTimetable> {
     final rows = rowCountFor(periodMap, const []);
     // 表头(28) + 行数 × 行高 + 行间 gap
     return 28 + rows * rowHeight + (rows - 1) * rowGap;
-  }
-
-  Widget _buildNavRow() {
-    final weekStart = _weekStartOf(_currentPage);
-    return Row(
-      children: [
-        IconButton(
-          onPressed: () => _shiftPage(-1),
-          icon: const Icon(Icons.chevron_left, size: 18),
-          tooltip: '上一周',
-          visualDensity: VisualDensity.compact,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-        ),
-        Expanded(
-          child: Text(
-            _weekLabel(weekStart),
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-          ),
-        ),
-        IconButton(
-          onPressed: () => _shiftPage(1),
-          icon: const Icon(Icons.chevron_right, size: 18),
-          tooltip: '下一周',
-          visualDensity: VisualDensity.compact,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
-        ),
-        TextButton(
-          onPressed: _goThisWeek,
-          style: TextButton.styleFrom(
-            minimumSize: const Size(0, 30),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-          ),
-          child: const Text('本周'),
-        ),
-      ],
-    );
   }
 
   Widget _buildWeekPage(
@@ -275,7 +249,12 @@ class _WeekTimetableState extends State<WeekTimetable> {
           children: [
             Row(
               children: [
-                const SizedBox(width: _timeColWidth),
+                // 左上角月份角格（WakeUp 式：月份贴在最左，与星期表头同行）
+                SizedBox(
+                  width: _timeColWidth,
+                  height: 28,
+                  child: _MonthCell(month: weekStart.month),
+                ),
                 for (var day = 0; day < 7; day++)
                   SizedBox(
                     width: dayWidth,
@@ -410,8 +389,8 @@ class _TimeLabels extends StatelessWidget {
       children: [
         for (var period = 1; period <= rowCount; period++)
           SizedBox(
-            height: _WeekTimetableState.rowHeight +
-                (period < rowCount ? _WeekTimetableState.rowGap : 0),
+            height: WeekTimetableState.rowHeight +
+                (period < rowCount ? WeekTimetableState.rowGap : 0),
             child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -471,15 +450,15 @@ class _DayColumn extends StatelessWidget {
   final ValueChanged<List<Schedule>> onShowAggregate;
 
   double _topOf(int period) =>
-      (period - 1) * (_WeekTimetableState.rowHeight + _WeekTimetableState.rowGap);
+      (period - 1) * (WeekTimetableState.rowHeight + WeekTimetableState.rowGap);
 
   double _heightOf(int span) =>
-      span * _WeekTimetableState.rowHeight + (span - 1) * _WeekTimetableState.rowGap;
+      span * WeekTimetableState.rowHeight + (span - 1) * WeekTimetableState.rowGap;
 
   @override
   Widget build(BuildContext context) {
     final columnHeight =
-        rowCount * _WeekTimetableState.rowHeight + (rowCount - 1) * _WeekTimetableState.rowGap;
+        rowCount * WeekTimetableState.rowHeight + (rowCount - 1) * WeekTimetableState.rowGap;
     return SizedBox(
       height: columnHeight,
       child: Stack(
@@ -491,7 +470,7 @@ class _DayColumn extends StatelessWidget {
               top: _topOf(period),
               left: 0,
               right: 0,
-              height: _WeekTimetableState.rowHeight,
+              height: WeekTimetableState.rowHeight,
               child: Container(
                 decoration: BoxDecoration(
                   // 融入背景：普通天完全透明，仅今天列保留淡色底
@@ -726,6 +705,39 @@ class _CollapsedBadge extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 表头左上角：月份角格（如 12 / 月）。
+class _MonthCell extends StatelessWidget {
+  const _MonthCell({required this.month});
+
+  final int month;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text(
+          '$month',
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: AppTheme.textMuted,
+          ),
+        ),
+        const Text(
+          '月',
+          style: TextStyle(
+            fontSize: 9,
+            height: 1.2,
+            color: Color(0xFF9AA3B5),
+          ),
+        ),
+      ],
     );
   }
 }
