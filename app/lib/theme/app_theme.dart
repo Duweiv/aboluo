@@ -5,8 +5,9 @@ class AppTheme {
   AppTheme._();
 
   static const Color primary = Color(0xFF3B6CF6);
-  static const Color background = Color(0xFFF4F6FB);
-  static const Color border = Color(0xFFE3E8F2);
+  // 暖白/米白背景，不偏蓝灰
+  static const Color background = Color(0xFFFAF8F5);
+  static const Color border = Color(0xFFE8E4DE);
   static const Color textMuted = Color(0xFF6B7280);
 
   static ThemeData light() {
@@ -16,7 +17,7 @@ class AppTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
       appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.white,
+        backgroundColor: background,
         surfaceTintColor: Colors.transparent,
         elevation: 0.5,
         centerTitle: false,

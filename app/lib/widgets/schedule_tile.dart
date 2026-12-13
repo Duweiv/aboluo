@@ -3,8 +3,13 @@ import 'package:flutter/material.dart';
 import '../models/schedule.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import 'week_timetable.dart' show courseBlockColor;
 
 /// 日程卡片：左侧时间、右侧内容，类型用颜色条区分。
+///
+/// 课程条目的色条/标签用该课在课表里的配色（课名哈希），
+/// 其余类型用类型色；卡片尾部用「已结束」小标签表达过期状态，
+/// 课名本身不加删除线，长课名更好读。
 class ScheduleTile extends StatelessWidget {
   const ScheduleTile({
     super.key,
@@ -26,6 +31,11 @@ class ScheduleTile extends StatelessWidget {
 
   /// 多选模式：右侧换成勾选控件，替代"可进入详情"的箭头
   final bool selectionMode;
+
+  /// 条目强调色：课程用课表配色，其他类型用类型色
+  Color get _accent => schedule.type == ScheduleType.course
+      ? courseBlockColor(schedule.title)
+      : schedule.type.color;
 
   @override
   Widget build(BuildContext context) {
@@ -68,12 +78,12 @@ class ScheduleTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              // 类型色条
+              // 类型色条（课程用课表配色）
               Container(
                 width: 4,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: schedule.type.color,
+                  color: _accent,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -91,11 +101,10 @@ class ScheduleTile extends StatelessWidget {
                       schedule.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
-                        color: schedule.isPast ? AppTheme.textMuted : const Color(0xFF1F2937),
-                        decoration: schedule.isPast ? TextDecoration.lineThrough : null,
+                        color: Color(0xFF1F2937),
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -104,7 +113,7 @@ class ScheduleTile extends StatelessWidget {
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        _Pill(text: schedule.type.label, color: schedule.type.color),
+                        _Pill(text: schedule.type.label, color: _accent),
                         if (schedule.location != null && schedule.location!.isNotEmpty)
                           Row(
                             mainAxisSize: MainAxisSize.min,
@@ -143,14 +152,26 @@ class ScheduleTile extends StatelessWidget {
                   ],
                 ),
               ),
+              // 尾部状态：已过期的日程标「已结束」，课名保持正常显示
               if (selectionMode)
                 Icon(
                   selected ? Icons.check_circle : Icons.radio_button_unchecked,
                   size: 20,
                   color: selected ? AppTheme.primary : const Color(0xFFC3C9D6),
                 )
-              else if (onTap != null)
-                const Icon(Icons.chevron_right, size: 18, color: Color(0xFFC3C9D6)),
+              else
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (schedule.isPast) ...[
+                      const _Pill(text: '已结束', color: AppTheme.textMuted),
+                      const SizedBox(width: 2),
+                    ],
+                    if (onTap != null)
+                      const Icon(Icons.chevron_right,
+                          size: 18, color: Color(0xFFC3C9D6)),
+                  ],
+                ),
             ],
           ),
         ),

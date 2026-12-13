@@ -16,6 +16,7 @@ class CalendarScreen extends StatefulWidget {
     required this.schedules,
     required this.onEdit,
     required this.onRefresh,
+    required this.onAddSchedule,
     this.loading = false,
     this.error,
     this.selectionMode = false,
@@ -28,6 +29,9 @@ class CalendarScreen extends StatefulWidget {
   final List<Schedule> schedules;
   final ValueChanged<Schedule> onEdit;
   final Future<void> Function() onRefresh;
+
+  /// 「＋ 新建」入口（列表标题右侧）：参数为当前选中的日期
+  final void Function(DateTime day) onAddSchedule;
   final bool loading;
   final String? error;
 
@@ -183,9 +187,17 @@ class _CalendarScreenState extends State<CalendarScreen> {
                     style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
                   ),
                   const Spacer(),
-                  Text(
-                    '${dayItems.length} 条日程',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                  // 「＋ 新建」取代原来的"N 条日程"文案，不再被悬浮按钮挡住卡片
+                  TextButton.icon(
+                    onPressed: () => widget.onAddSchedule(_selected),
+                    icon: const Icon(Icons.add, size: 15),
+                    label: const Text('新建'),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      textStyle: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
                   ),
                 ],
               ),
@@ -223,7 +235,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 },
               ),
             ),
-          const SliverToBoxAdapter(child: SizedBox(height: 96)),
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
         ],
       ),
     );
@@ -282,7 +294,7 @@ class _EmptyState extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           const Text(
-            '点击右下角「新建日程」，或到「提取」页粘贴课表文本',
+            '点击右上「＋ 新建」，或到「提取」页粘贴课表文本',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
           ),

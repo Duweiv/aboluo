@@ -327,16 +327,16 @@ class _HomeScreenState extends State<HomeScreen> {
                         Text(
                           _timetableWeekText,
                           style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF1F2937),
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF111827),
                             height: 1.15,
                           ),
                         ),
                         Text(
                           _timetableDateText,
                           style: const TextStyle(
-                            fontSize: 10,
+                            fontSize: 9.5,
                             color: AppTheme.textMuted,
                             height: 1.3,
                           ),
@@ -401,6 +401,11 @@ class _HomeScreenState extends State<HomeScreen> {
             error: _error,
             onRefresh: _load,
             onEdit: _handleEdit,
+            // 「＋ 新建」入口：预填所选日期
+            onAddSchedule: (day) => _openForm(
+              start: DateTime(day.year, day.month, day.day, 9),
+              end: DateTime(day.year, day.month, day.day, 10),
+            ),
             // 多选状态上提到这里，日历页只负责展示与转发点击
             selectionMode: _selectionMode,
             selectedIds: _selectedIds,
@@ -439,19 +444,12 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      floatingActionButton: _index == 0 && !_selectionMode
-          ? FloatingActionButton.extended(
-              onPressed: () => _openForm(),
-              icon: const Icon(Icons.add),
-              label: const Text('新建日程'),
-            )
-          : null,
-      // WakeUp 式底栏：只有文字没有图标，选中页签高亮加粗
+      // WakeUp 式底栏：只有文字没有图标；选中项用细下划线标记而非整项变蓝
       bottomNavigationBar: Container(
-        height: 44,
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: Color(0xFFE7EAF0))),
+        height: 46,
+        decoration: BoxDecoration(
+          color: AppTheme.background,
+          border: const Border(top: BorderSide(color: Color(0xFFE8E4DE))),
         ),
         child: Row(
           children: [
@@ -469,15 +467,33 @@ class _HomeScreenState extends State<HomeScreen> {
                       }
                     });
                   },
-                  child: Center(
-                    child: Text(
-                      _navLabels[i],
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: _index == i ? FontWeight.w700 : FontWeight.w400,
-                        color: _index == i ? AppTheme.primary : AppTheme.textMuted,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _navLabels[i],
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight:
+                              _index == i ? FontWeight.w600 : FontWeight.w400,
+                          color: _index == i
+                              ? const Color(0xFF1F2937)
+                              : AppTheme.textMuted,
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 3),
+                      Container(
+                        width: 14,
+                        height: 2.5,
+                        decoration: BoxDecoration(
+                          color: _index == i
+                              ? AppTheme.primary
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

@@ -246,6 +246,9 @@ class _ExtractScreenState extends State<ExtractScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isToday = _baseDate.year == DateTime.now().year &&
+        _baseDate.month == DateTime.now().month &&
+        _baseDate.day == DateTime.now().day;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
@@ -255,15 +258,7 @@ class _ExtractScreenState extends State<ExtractScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    const Text('提取日程',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                    const Spacer(),
-                    _EngineBadge(),
-                  ],
-                ),
-                const SizedBox(height: 12),
+                // 页面标题已经说明用途，卡片直接从输入方式开始
                 SegmentedButton<_InputMode>(
                   segments: const [
                     ButtonSegment(
@@ -294,9 +289,7 @@ class _ExtractScreenState extends State<ExtractScreen> {
                     maxLines: 10,
                     onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(
-                      hintText: '粘贴课程表、作业通知、会议安排……\n'
-                          '例如：\n高等数学 周一 第3-4节 教学楼A301\n'
-                          '操作系统作业3 截止 11月20日 23:59',
+                      hintText: '示例：高等数学，周一第 3–4 节，教学楼 A301',
                     ),
                   )
                 else ...[
@@ -310,55 +303,71 @@ class _ExtractScreenState extends State<ExtractScreen> {
                   ),
                 ],
                 const SizedBox(height: 10),
+                // 参考日期：一句话说明用途，保留修改入口
                 InkWell(
                   onTap: _pickBaseDate,
                   borderRadius: BorderRadius.circular(10),
-                  child: InputDecorator(
-                    decoration: const InputDecoration(
-                      labelText: '基准日期',
-                      helperText: '文本里没写年份/日期时，用它补全',
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primary.withValues(alpha: 0.05),
+                      borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(
                       children: [
-                        Text(
-                          Formatters.fullDateWithWeek(_baseDate),
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '参考日期 · ${_baseDate.month} 月 ${_baseDate.day} 日'
+                                '${isToday ? '（今天）' : ''}',
+                                style: const TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 2),
+                              const Text(
+                                '文本缺少日期时，用这个日期补全',
+                                style: TextStyle(
+                                    fontSize: 11, color: AppTheme.textMuted),
+                              ),
+                            ],
+                          ),
                         ),
-                        const Spacer(),
-                        const Icon(Icons.calendar_today_outlined,
+                        const Icon(Icons.chevron_right,
                             size: 16, color: AppTheme.textMuted),
                       ],
                     ),
                   ),
                 ),
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _canRun ? () => _run(save: false) : null,
-                        icon: _busy
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.auto_awesome, size: 18),
-                        label: const Text('提取预览'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _canRun ? () => _run(save: true) : null,
-                        icon: const Icon(Icons.playlist_add_check, size: 18),
-                        label: const Text('提取并保存'),
-                      ),
-                    ),
-                  ],
+                // 主入口：预览提取结果；直接保存降级为次要入口
+                FilledButton.icon(
+                  onPressed: _canRun ? () => _run(save: false) : null,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.auto_awesome, size: 18),
+                  label: const Text('预览提取结果'),
+                ),
+                const SizedBox(height: 2),
+                TextButton(
+                  onPressed: _canRun ? () => _run(save: true) : null,
+                  child: const Text('不需要预览，直接提取并保存'),
+                ),
+                const SizedBox(height: 2),
+                const Center(
+                  child: Text(
+                    '全部在本机处理，无需联网',
+                    style: TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                  ),
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
@@ -406,31 +415,12 @@ class _ExtractScreenState extends State<ExtractScreen> {
             onSave: _saveSelected,
           ),
         ],
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
         const Text(
-          '说明：全部处理都在本机完成，无需联网。粘贴文本或选择 txt/docx/pdf 文件'
-          '用本地规则引擎（正则 + 节次表）提取日程，复杂通知可能需要人工微调；'
-          '教务系统课表 PDF 请到「课表」页顶部的导入入口处理。',
+          '复杂通知可能需要人工微调；教务系统课表 PDF 请到「课表」页导入。',
           style: TextStyle(fontSize: 12, color: AppTheme.textMuted, height: 1.6),
         ),
       ],
-    );
-  }
-}
-
-class _EngineBadge extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: AppTheme.textMuted.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: const Text(
-        '本地规则 · 离线',
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
-      ),
     );
   }
 }

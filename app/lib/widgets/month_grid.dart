@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/schedule.dart';
 import '../theme/app_theme.dart';
+import 'week_timetable.dart' show courseBlockColor;
 
 /// 自绘的月历网格。
 ///
@@ -94,13 +95,20 @@ class _DayCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 最多展示 3 个类型色点，超出用 +N 表示
-    final colors = <Color>[];
+    // 最多展示 3 个类型色点，超出用 +N 表示。
+    // 课程（上课日）用课表色 + 低对比度小点；考试/作业/手动日程等用强调色大点。
+    final dots = <_DayDot>[];
     for (final item in items) {
-      if (!colors.contains(item.type.color)) colors.add(item.type.color);
+      final isCourse = item.type == ScheduleType.course;
+      final color = isCourse
+          ? courseBlockColor(item.title)
+          : item.type.color;
+      if (!dots.any((dot) => dot.color == color && dot.muted == isCourse)) {
+        dots.add(_DayDot(color: color, muted: isCourse));
+      }
     }
-    final dots = colors.take(3).toList();
-    final overflow = colors.length - dots.length;
+    final visibleDots = dots.take(3).toList();
+    final overflow = dots.length - visibleDots.length;
 
     final Color numberColor;
     if (isSelected) {
@@ -123,20 +131,27 @@ class _DayCell extends StatelessWidget {
           children: [
             Container(
               width: 30,
-              height: 28,
+              height: 30,
               alignment: Alignment.center,
               decoration: BoxDecoration(
+                // 选中 = 实心圆；今天 = 细描边圆环常驻（两者可叠加：
+                // 选中今天时实心圆内加白环，仍能认出是今天）
+                shape: BoxShape.circle,
                 color: isSelected ? AppTheme.primary : Colors.transparent,
-                borderRadius: BorderRadius.circular(9),
-                border: isToday && !isSelected
-                    ? Border.all(color: AppTheme.primary.withValues(alpha: 0.6))
+                border: isToday
+                    ? Border.all(
+                        color: isSelected
+                            ? Colors.white.withValues(alpha: 0.9)
+                            : AppTheme.primary,
+                        width: 1.5,
+                      )
                     : null,
               ),
               child: Text(
                 '${date.day}',
                 style: TextStyle(
                   fontSize: 13,
-                  height: 1.1,
+                  height: 1,
                   color: numberColor,
                   fontWeight: isSelected || isToday ? FontWeight.w700 : FontWeight.w500,
                 ),
@@ -148,12 +163,17 @@ class _DayCell extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  for (final color in dots)
+                  for (final dot in visibleDots)
                     Container(
-                      width: 4,
-                      height: 4,
+                      width: dot.muted ? 3 : 4.5,
+                      height: dot.muted ? 3 : 4.5,
                       margin: const EdgeInsets.symmetric(horizontal: 1),
-                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                      decoration: BoxDecoration(
+                        color: dot.muted
+                            ? dot.color.withValues(alpha: 0.5)
+                            : dot.color,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   if (overflow > 0)
                     Text(
@@ -168,4 +188,12 @@ class _DayCell extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 日历上的类型色点：muted 表示低对比度（上课日），否则是强调色。
+class _DayDot {
+  const _DayDot({required this.color, required this.muted});
+
+  final Color color;
+  final bool muted;
 }

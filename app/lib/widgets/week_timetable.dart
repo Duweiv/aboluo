@@ -8,16 +8,16 @@ import '../services/period_placement.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 
-/// 课程块色板（WakeUp 风格：实底柔和色 + 白字）。
+/// 课程块色板：莫兰迪/雾感低饱和色。
+///
+/// 块的实际呈现是「色值 13% 透明度浅底 + 3px 实色左条 + 深色文字」，
+/// 色板里的色值只作为点缀色（左条/描边/聚合标记）。
 const List<Color> courseBlockPalette = [
-  Color(0xFF5B8FF9), // 蓝
-  Color(0xFF9B7BF5), // 紫
-  Color(0xFF3ABBA0), // 青
-  Color(0xFFF2778F), // 玫红
-  Color(0xFFFF9F55), // 橙
-  Color(0xFF61C06D), // 绿
-  Color(0xFF6472E8), // 靛
-  Color(0xFF54AEE4), // 浅蓝
+  Color(0xFF8FA6C4), // 雾蓝
+  Color(0xFFC9A0A0), // 灰豆沙
+  Color(0xFF9DB5A0), // 鼠尾草绿
+  Color(0xFFA9A3C4), // 燕麦灰紫
+  Color(0xFFD4B896), // 暖沙
 ];
 
 /// 按课名取块颜色：同一门课（同名）全学期同色。
@@ -268,6 +268,52 @@ class WeekTimetableState extends State<WeekTimetable> {
     setState(() {});
   }
 
+  /// 「现在」时间在网格里的 y 坐标；不在节次时间范围内返回 null。
+  double? _nowLineY(Map<int, (String, String)> periodMap) {
+    if (periodMap.isEmpty) return null;
+    final now = DateTime.now();
+    final minutes = now.hour * 60 + now.minute;
+    final entries = periodMap.entries.toList()
+      ..sort((a, b) {
+        int startOf((String, String) entry) {
+          final parts = entry.$1.split(':');
+          return int.parse(parts[0]) * 60 + int.parse(parts[1]);
+        }
+
+        return startOf(a.value).compareTo(startOf(b.value));
+      });
+
+    int startOf((String, String) entry) {
+      final parts = entry.$1.split(':');
+      return int.parse(parts[0]) * 60 + int.parse(parts[1]);
+    }
+
+    int endOf((String, String) entry) {
+      final parts = entry.$2.split(':');
+      return int.parse(parts[0]) * 60 + int.parse(parts[1]);
+    }
+
+    final firstStart = startOf(entries.first.value);
+    final lastEnd = endOf(entries.last.value);
+    if (minutes < firstStart || minutes >= lastEnd) return null;
+
+    for (final entry in entries) {
+      final startM = startOf(entry.value);
+      final endM = endOf(entry.value);
+      final rowTop = (entry.key - 1) *
+          (WeekTimetableState.rowHeight + WeekTimetableState.rowGap);
+      if (minutes < startM) {
+        // 课间：贴在下一节的上边界
+        return rowTop;
+      }
+      if (minutes < endM) {
+        return rowTop +
+            (minutes - startM) / (endM - startM) * WeekTimetableState.rowHeight;
+      }
+    }
+    return null;
+  }
+
   Widget _buildWeekPage(
     BuildContext context,
     DateTime weekStart,
@@ -344,6 +390,9 @@ class WeekTimetableState extends State<WeekTimetable> {
                       rowCount: rowCount,
                       isToday: weekStart.add(Duration(days: day)) == today,
                       date: weekStart.add(Duration(days: day)),
+                      nowLineY: weekStart.add(Duration(days: day)) == today
+                          ? _nowLineY(periodMap)
+                          : null,
                       selectionMode: widget.selectionMode,
                       selectedIds: widget.selectedIds,
                       onToggleSelect: widget.onToggleSelect,
@@ -497,18 +546,18 @@ class _TimeLabels extends StatelessWidget {
                     Text(
                       periodMap[period]!.$1,
                       style: const TextStyle(
-                        fontSize: 8,
+                        fontSize: 7.5,
                         height: 1.15,
-                        color: Color(0xFF9AA3B5),
+                        color: Color(0xFFC4C9D6),
                       ),
                     ),
                     // WakeUp 式：每节同时标注结束时刻
                     Text(
                       periodMap[period]!.$2,
                       style: const TextStyle(
-                        fontSize: 8,
+                        fontSize: 7.5,
                         height: 1.15,
-                        color: Color(0xFF9AA3B5),
+                        color: Color(0xFFC4C9D6),
                       ),
                     ),
                   ],
@@ -539,6 +588,7 @@ class _DayColumn extends StatelessWidget {
     required this.onAddBlockTap,
     this.activeAddPeriod,
     this.onEditCourse,
+    this.nowLineY,
   });
 
   /// 列宽（页内 LayoutBuilder 算好后传入）
@@ -558,6 +608,9 @@ class _DayColumn extends StatelessWidget {
 
   /// 当前显示加号块的节次（null = 本列没有加号块）
   final int? activeAddPeriod;
+
+  /// 「现在」时间线的 y 坐标（仅今天列、且当前时间落在节次范围内）
+  final double? nowLineY;
 
   /// 点击空白节次格子：在该格显示加号块
   final void Function(DateTime day, int period) onEmptyCellActivate;
@@ -597,6 +650,18 @@ class _DayColumn extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
+          // 今天列：整列轻微高亮（空白格不单独着色，留白也是设计）
+          if (isToday)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            ),
           // 节次行底格：点击空白处在该格显示加号块
           for (var period = 1; period <= rowCount; period++)
             Positioned(
@@ -609,15 +674,7 @@ class _DayColumn extends StatelessWidget {
                 onTap: selectionMode
                     ? null
                     : () => onEmptyCellActivate(date, period),
-                child: Container(
-                  decoration: BoxDecoration(
-                    // 融入背景：普通天完全透明，仅今天列保留淡色底
-                    color: isToday
-                        ? AppTheme.primary.withValues(alpha: 0.06)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                ),
+                child: const SizedBox.expand(),
               ),
             ),
           // WakeUp 式加号块：出现在被点过的空白节次格上
@@ -650,6 +707,36 @@ class _DayColumn extends StatelessWidget {
               ),
             ),
           ..._buildBlocks(),
+          // 当前时间线：细红线 + 左缘圆点（WakeUp/日历应用常见）
+          if (nowLineY != null)
+            Positioned(
+              top: nowLineY! - 0.8,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      height: 1.6,
+                      color: const Color(0xFFE5484D),
+                    ),
+                    Positioned(
+                      left: -1,
+                      top: -1.7,
+                      child: Container(
+                        width: 5,
+                        height: 5,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Color(0xFFE5484D),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -697,7 +784,7 @@ class _DayColumn extends StatelessWidget {
             leftFraction: fraction * i,
             widthFraction: fraction,
             child: InkWell(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(12),
               onTap: () => _handleBlockTap(schedule),
               child: _CourseBlock(
                 schedule: schedule,
@@ -722,7 +809,8 @@ class _DayColumn extends StatelessWidget {
     return seen.join(' / ');
   }
 
-  /// 块定位：左右各留 0.5 边距，簇内按 [leftFraction]/[widthFraction] 切分列宽。
+  /// 块定位：左右各留 0.5 边距，簇内按 [leftFraction]/[widthFraction] 切分列宽；
+  /// 每块左右再各让 1.5px，相邻卡片间形成 3px 间隙。
   Widget _positioned({
     required double top,
     required double height,
@@ -738,13 +826,17 @@ class _DayColumn extends StatelessWidget {
       width: widthFraction * inner,
       child: Padding(
         padding: const EdgeInsets.all(1),
-        child: child,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 1.5),
+          child: child,
+        ),
       ),
     );
   }
 }
 
-/// 课程块：实底色 + 课名（两行省略）+ 教室（一行省略）。
+/// 课程块：Notion / Apple 日历式——浅底（课色 13% 透明度）+ 3px 实色左条
+/// + 深色文字，1px 同色系描边；课名 w600 两行省略，教室 60% 透明度小字。
 class _CourseBlock extends StatelessWidget {
   const _CourseBlock({
     required this.schedule,
@@ -756,11 +848,11 @@ class _CourseBlock extends StatelessWidget {
   final Color color;
   final bool selected;
 
-  // WakeUp 式排版：课名优先占据全部可用空间（自由换行），地点紧随其后。
-  // 行数按块的实际高度精确计算，超出部分直接裁剪——不出现省略号，
-  // 也不会因为文字超出块边界而画出溢出条纹。
-  static const double _titleLineHeight = 10 * 1.15;
-  static const double _locationLineHeight = 8.5 * 1.15;
+  /// 深色文字（在浅底上保持高级感，不用白字压饱和色）
+  static const Color _textColor = Color(0xFF3A4152);
+
+  static const double _titleLineHeight = 10 * 1.2;
+  static const double _locationLineHeight = 8.5 * 1.2;
   static const double _checkIconHeight = 11;
 
   @override
@@ -769,71 +861,86 @@ class _CourseBlock extends StatelessWidget {
     final locationText = location.isEmpty ? '地点待确认' : location;
     return Container(
       clipBehavior: Clip.hardEdge,
-      padding: const EdgeInsets.fromLTRB(2.5, 1.5, 2.5, 1.5),
       decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(6),
+        color: color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: selected ? Colors.white : Colors.transparent,
-          width: 1.4,
+          color: selected
+              ? color.withValues(alpha: 0.9)
+              : color.withValues(alpha: 0.32),
+          width: selected ? 1.5 : 1,
         ),
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final contentHeight = constraints.maxHeight -
-              3 - // 上下内边距
-              (selected ? _checkIconHeight : 0);
-          // 地点最多 2 行：放不下 1 行时只显示课名
-          final int locationLines;
-          if (contentHeight < _titleLineHeight + _locationLineHeight) {
-            locationLines = 0;
-          } else if (contentHeight >=
-              _titleLineHeight + 2 * _locationLineHeight) {
-            locationLines = 2;
-          } else {
-            locationLines = 1;
-          }
-          final titleLines = ((contentHeight -
-                      locationLines * _locationLineHeight) /
-                  _titleLineHeight)
-              .floor()
-              .clamp(1, 30);
-          return Column(
-            mainAxisSize: MainAxisSize.max,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (selected)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 1),
-                  child: Icon(Icons.check_circle, size: 10, color: Colors.white),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 左侧 3px 实色竖条
+          Container(width: 3, color: color.withValues(alpha: 0.85)),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final contentHeight = constraints.maxHeight -
+                    5 - // 上下内边距
+                    (selected ? _checkIconHeight : 0);
+                // 课名最多 2 行（省略号），地点最多 2 行；放不下就只显示课名
+                final int locationLines;
+                if (contentHeight < _titleLineHeight + _locationLineHeight) {
+                  locationLines = 0;
+                } else if (contentHeight >=
+                    _titleLineHeight + 2 * _locationLineHeight) {
+                  locationLines = 2;
+                } else {
+                  locationLines = 1;
+                }
+                const maxTitleLines = 2;
+                final titleLines = ((contentHeight -
+                            locationLines * _locationLineHeight) /
+                        _titleLineHeight)
+                    .floor()
+                    .clamp(1, maxTitleLines);
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(3.5, 2.5, 3.5, 2.5),
+                  child: Column(
+                  mainAxisSize: MainAxisSize.max,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (selected)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 1),
+                        child: Icon(Icons.check_circle,
+                            size: 10, color: color.withValues(alpha: 0.9)),
+                      ),
+                    Text(
+                      schedule.title,
+                      maxLines: titleLines,
+                      overflow: TextOverflow.ellipsis,
+                      softWrap: true,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        height: 1.2,
+                        fontWeight: FontWeight.w600,
+                        color: _textColor,
+                      ),
+                    ),
+                    if (locationLines > 0)
+                      Text(
+                        locationText,
+                        maxLines: locationLines,
+                        overflow: TextOverflow.ellipsis,
+                        softWrap: true,
+                        style: TextStyle(
+                          fontSize: 8.5,
+                          height: 1.2,
+                          color: _textColor.withValues(alpha: 0.6),
+                        ),
+                      ),
+                  ],
                 ),
-              Text(
-                schedule.title,
-                maxLines: titleLines,
-                overflow: TextOverflow.clip,
-                softWrap: true,
-                style: const TextStyle(
-                  fontSize: 10,
-                  height: 1.15,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
-              if (locationLines > 0)
-                Text(
-                  locationText,
-                  maxLines: locationLines,
-                  overflow: TextOverflow.clip,
-                  softWrap: true,
-                  style: TextStyle(
-                    fontSize: 8.5,
-                    height: 1.15,
-                    color: Colors.white.withValues(alpha: 0.88),
-                  ),
-                ),
-            ],
-          );
-        },
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -856,16 +963,17 @@ class _CollapsedBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color: AppTheme.primary.withValues(alpha: marked ? 0.85 : 0.75),
-          borderRadius: BorderRadius.circular(6),
+          // 与课程块一致的浅底 + 描边；选中时描边加深
+          color: AppTheme.primary.withValues(alpha: marked ? 0.18 : 0.13),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: marked ? Colors.white : Colors.transparent,
-            width: 1.4,
+            color: AppTheme.primary.withValues(alpha: marked ? 0.85 : 0.32),
+            width: marked ? 1.5 : 1,
           ),
         ),
         child: Column(
@@ -875,10 +983,10 @@ class _CollapsedBadge extends StatelessWidget {
               '$count 门课',
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 10.5,
+                fontSize: 10,
                 height: 1.15,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF3A4152),
               ),
             ),
             Padding(
@@ -891,14 +999,15 @@ class _CollapsedBadge extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 8.5,
                   height: 1.15,
-                  color: Colors.white.withValues(alpha: 0.85),
+                  color: const Color(0xFF3A4152).withValues(alpha: 0.6),
                 ),
               ),
             ),
             if (marked)
-              const Padding(
-                padding: EdgeInsets.only(top: 1),
-                child: Icon(Icons.check_circle, size: 11, color: Colors.white),
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(Icons.check_circle,
+                    size: 11, color: AppTheme.primary.withValues(alpha: 0.9)),
               ),
           ],
         ),
@@ -950,7 +1059,8 @@ class _HeaderCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isToday = date == today;
-    // WakeUp 式极简表头：星期精简为一个汉字（一/二/…/日），日期只留日号
+    // WakeUp 式极简表头：星期精简为一个汉字（一/二/…/日），日期只留日号；
+    // 今天用实心圆点标记（主色圆 + 白字）
     const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -964,15 +1074,34 @@ class _HeaderCell extends StatelessWidget {
             color: isToday ? AppTheme.primary : AppTheme.textMuted,
           ),
         ),
-        Text(
-          '${date.day}',
-          style: TextStyle(
-            fontSize: 9,
-            height: 1.2,
-            fontWeight: isToday ? FontWeight.w700 : FontWeight.w400,
-            color: isToday ? AppTheme.primary : const Color(0xFF9AA3B5),
+        if (isToday)
+          Container(
+            width: 17,
+            height: 17,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: AppTheme.primary,
+            ),
+            child: Text(
+              '${date.day}',
+              style: const TextStyle(
+                fontSize: 9,
+                height: 1,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+          )
+        else
+          Text(
+            '${date.day}',
+            style: const TextStyle(
+              fontSize: 9,
+              height: 1.2,
+              color: Color(0xFF9AA3B5),
+            ),
           ),
-        ),
       ],
     );
   }

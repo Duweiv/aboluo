@@ -31,13 +31,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _notifyEnabled = true;
   int _defaultRemind = 15;
 
+  /// 系统通知权限是否已授予（未授权时在开关旁提示）
+  bool _permissionGranted = true;
+
   /// 第 1 周起始日期；null 表示未配置，此时周次一律显示【待确认】
   DateTime? _termStart;
   bool _savingTerm = false;
 
-  /// 节次时间对照表（每行一条，如 `3-4 10:00-11:40`）
+  /// 节次时间对照表（每行一条，如 `3-4 10:05-10:50`）
   List<PeriodMapEntry> _periodMap = const [];
   bool _savingPeriod = false;
+
+  /// 节次表的编辑模式：显示删除按钮与增改入口
+  bool _editingPeriods = false;
 
   @override
   void initState() {
@@ -50,10 +56,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _loadPreferences() async {
     final enabled = await SettingsService.loadNotifyEnabled();
     final remind = await SettingsService.loadDefaultRemind();
+    final granted = await NotificationService.instance.hasPermission();
     if (!mounted) return;
     setState(() {
       _notifyEnabled = enabled;
       _defaultRemind = remind;
+      _permissionGranted = granted;
     });
   }
 
@@ -67,6 +75,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final entries = await LocalSettingsStore.loadPeriodMap();
     if (!mounted) return;
     setState(() => _periodMap = entries);
+  }
+
+  /// 第 1 周周一：底部弹层里提供「选择日期」与「清除」
+  Future<void> _editTermStart() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.event_outlined, color: AppTheme.primary),
+              title: const Text('选择第 1 周的周一'),
+              onTap: () => Navigator.pop(sheetContext, 'pick'),
+            ),
+            if (_termStart != null)
+              ListTile(
+                leading:
+                    const Icon(Icons.delete_outline, color: Color(0xFFEF4444)),
+                title: const Text('清除（周次将显示【待确认】）'),
+                onTap: () => Navigator.pop(sheetContext, 'clear'),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (action == 'pick') await _pickTermStart();
+    if (action == 'clear') await _clearTermStart();
   }
 
   Future<void> _pickTermStart() async {
@@ -164,6 +205,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _toggleNotify(bool value) async {
     if (value) {
       final granted = await NotificationService.instance.requestPermission();
+      if (!mounted) return;
+      setState(() => _permissionGranted = granted);
       if (!granted) {
         if (!mounted) return;
         setState(() => _notifyEnabled = false);
@@ -183,12 +226,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _sendTestNotification() async {
     final granted = await NotificationService.instance.requestPermission();
+    if (mounted) setState(() => _permissionGranted = granted);
     if (!granted) {
       _snack('系统未授予通知权限');
       return;
     }
     await NotificationService.instance.showTest();
     _snack('已发送测试通知，请查看通知栏');
+  }
+
+  /// 默认提前提醒：底部弹层单选
+  Future<void> _pickDefaultRemind() async {
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('默认提前提醒',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ),
+            for (final option in kRemindOptions)
+              ListTile(
+                title: Text(option.label),
+                trailing: _defaultRemind == option.minutes
+                    ? const Icon(Icons.check, color: AppTheme.primary)
+                    : null,
+                onTap: () => Navigator.pop(sheetContext, option.minutes),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || picked == _defaultRemind) return;
+    setState(() => _defaultRemind = picked);
+    await SettingsService.saveDefaultRemind(picked);
   }
 
   bool _exporting = false;
@@ -243,59 +322,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // 节次表示例直接用当前配置生成，避免说明里的示例与实际不一致
+    final exampleEntries = _periodMap.isEmpty ? defaultPeriodEntries : _periodMap;
+    final example = exampleEntries.firstWhere(
+      (entry) => entry.key.contains('3-4'),
+      orElse: () => exampleEntries.first,
+    );
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         _section(
           title: '学期设置',
-          subtitle: '周次换算成公历日期必须有锚点；未设置时一律显示【待确认】',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                leading: const Icon(Icons.event_note_outlined, size: 20),
-                title: const Text('第 1 周的周一'),
-                subtitle: Text(
-                  _termStart == null
-                      ? '【待确认】未设置'
-                      : '${Formatters.fullDate(_termStart!)}（周一）',
-                  style: TextStyle(
-                    color: _termStart == null ? AppTheme.textMuted : null,
-                    fontWeight: _termStart == null ? FontWeight.w600 : FontWeight.w500,
-                  ),
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_termStart != null)
-                      IconButton(
-                        onPressed: _savingTerm ? null : _clearTermStart,
-                        icon: const Icon(Icons.close, size: 18),
-                        tooltip: '清除',
-                      ),
-                    IconButton(
-                      onPressed: _savingTerm ? null : _pickTermStart,
-                      icon: _savingTerm
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.edit_calendar_outlined, size: 18),
-                      tooltip: '设置',
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          subtitle: '用于把「第 3 周周二」换算成具体日期',
+          child: settingsRow(
+            title: '第 1 周的周一',
+            value: _termStart == null
+                ? '未设置'
+                : '${_termStart!.month} 月 ${_termStart!.day} 日',
+            muted: _termStart == null,
+            onTap: _savingTerm ? null : _editTermStart,
           ),
         ),
         const SizedBox(height: 12),
         _section(
           title: '节次时间对照',
-          subtitle: '课表 PDF 只标节次不标钟点，需要你学校提供对照（如 3-4 → 10:00-11:40）',
+          subtitle: '课表 PDF 只标节次不标钟点，示例：${example.key} → ${example.start}–${example.end}',
+          trailing: TextButton(
+            onPressed: _savingPeriod
+                ? null
+                : () => setState(() => _editingPeriods = !_editingPeriods),
+            child: Text(_editingPeriods ? '完成' : '编辑'),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -303,50 +361,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 6),
                   child: Text(
-                    '未自定义：解析课表时自动套用默认作息（长清校区，见下方按钮），'
-                    '填入后可逐条修改',
+                    '未自定义：解析课表时自动套用默认作息（长清校区）',
                     style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
                   ),
                 ),
+              // 紧凑两列表：左节次、右时间（右对齐），编辑模式才出现删除
               for (var index = 0; index < _periodMap.length; index++)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  leading: const Icon(Icons.schedule_outlined, size: 18),
-                  title: Text(
-                    '第 ${_periodMap[index].key} 节',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  subtitle: Text(
-                    '${_periodMap[index].start} - ${_periodMap[index].end}',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                  ),
-                  trailing: IconButton(
-                    onPressed: _savingPeriod ? null : () => _removePeriodEntry(index),
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    tooltip: '删除',
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Row(
+                    children: [
+                      Text(
+                        '第 ${_periodMap[index].key} 节',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      const Spacer(),
+                      if (_editingPeriods) ...[
+                        IconButton(
+                          onPressed:
+                              _savingPeriod ? null : () => _removePeriodEntry(index),
+                          icon: const Icon(Icons.delete_outline,
+                              size: 18, color: Color(0xFFEF4444)),
+                          tooltip: '删除',
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        '${_periodMap[index].start}–${_periodMap[index].end}',
+                        style: const TextStyle(
+                            fontSize: 13, color: AppTheme.textMuted),
+                      ),
+                    ],
                   ),
                 ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _savingPeriod ? null : _fillDefaultPeriods,
-                      icon: const Icon(Icons.restore_outlined, size: 18),
-                      label: const Text('填入默认作息'),
+              if (_editingPeriods) ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _savingPeriod ? null : _fillDefaultPeriods,
+                        icon: const Icon(Icons.restore_outlined, size: 18),
+                        label: const Text('填入默认作息'),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _savingPeriod ? null : _addPeriodEntry,
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('添加节次对照'),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _savingPeriod ? null : _addPeriodEntry,
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('添加节次对照'),
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -360,42 +430,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 contentPadding: EdgeInsets.zero,
                 value: _notifyEnabled,
                 onChanged: _toggleNotify,
-                title: const Text('开启日程提醒', style: TextStyle(fontSize: 14)),
-                subtitle: const Text(
-                  '新建/修改日程后会自动重排提醒',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                title: const Text('日程提醒', style: TextStyle(fontSize: 14)),
+                subtitle: Text(
+                  _permissionGranted
+                      ? '新建/修改日程后会自动重排提醒'
+                      : '未授权：请到系统设置开启通知权限',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: _permissionGranted
+                        ? AppTheme.textMuted
+                        : const Color(0xFF92400E),
+                  ),
                 ),
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('默认提前提醒', style: TextStyle(fontSize: 14)),
-                subtitle: Text(
-                  Formatters.leadTime(_defaultRemind),
-                  style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                title: const Text('默认提前', style: TextStyle(fontSize: 14)),
+                trailing: Text(
+                  '${Formatters.leadTime(_defaultRemind)} ›',
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w500),
                 ),
-                trailing: DropdownButton<int>(
-                  value: _defaultRemind,
-                  underline: const SizedBox.shrink(),
-                  items: kRemindOptions
-                      .map(
-                        (option) => DropdownMenuItem(
-                          value: option.minutes,
-                          child: Text(option.label, style: const TextStyle(fontSize: 13)),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (value) async {
-                    if (value == null) return;
-                    setState(() => _defaultRemind = value);
-                    await SettingsService.saveDefaultRemind(value);
-                  },
-                ),
+                onTap: _pickDefaultRemind,
               ),
-              const SizedBox(height: 6),
-              OutlinedButton.icon(
-                onPressed: _sendTestNotification,
-                icon: const Icon(Icons.notifications_active_outlined, size: 18),
-                label: const Text('发送一条测试通知'),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('发送测试通知', style: TextStyle(fontSize: 14)),
+                trailing: const Icon(Icons.chevron_right,
+                    size: 18, color: Color(0xFFC3C9D6)),
+                onTap: _sendTestNotification,
               ),
             ],
           ),
@@ -403,23 +466,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 12),
         _section(
           title: '导出到系统日历',
-          subtitle: '本地生成标准 ICS 文件，可导入 iOS/安卓/Google 日历',
-          child: FilledButton.icon(
-            onPressed: _exporting ? null : _exportIcs,
-            icon: _exporting
+          subtitle: '可导入系统日历或 Google 日历',
+          child: settingsRow(
+            title: '导出日程 .ics',
+            value: '',
+            showChevron: true,
+            onTap: _exporting ? null : _exportIcs,
+            leading: _exporting
                 ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.ios_share, size: 18),
-            label: const Text('导出 ICS 并分享'),
+                : const Icon(Icons.ios_share_outlined,
+                    size: 18, color: AppTheme.textMuted),
           ),
         ),
         const SizedBox(height: 12),
         _section(
           title: '本地数据',
-          subtitle: '日程全部保存在本机，卸载应用前请先导出备份',
+          subtitle: '日程全部保存在本机；卸载应用前可先导出日程',
           child: Column(
             children: [
               ListTile(
@@ -450,7 +516,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           subtitle: '文本日程提取系统 · 纯离线版',
           child: Column(
             children: [
-              _infoRow('版本', '2.0.0'),
+              _infoRow('版本', '2.1.0'),
               _infoRow('数据存储', '本机（SharedPreferences）'),
               _infoRow('提取引擎', '本地规则引擎 + 课表 PDF 坐标解析'),
               _infoRow('网络', '无需联网'),
@@ -467,10 +533,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  /// 可点的设置行：左标题 + 右值与箭头（整行点击）
+  Widget settingsRow({
+    required String title,
+    required String value,
+    required VoidCallback? onTap,
+    bool muted = false,
+    bool showChevron = true,
+    Widget? leading,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+        child: Row(
+          children: [
+            if (leading != null) ...[
+              leading,
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(fontSize: 14),
+              ),
+            ),
+            if (value.isNotEmpty)
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: muted ? AppTheme.textMuted : const Color(0xFF1F2937),
+                ),
+              ),
+            if (showChevron)
+              const Icon(Icons.chevron_right, size: 18, color: Color(0xFFC3C9D6)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _section({
     required String title,
     required String subtitle,
     required Widget child,
+    Widget? trailing,
   }) {
     return Card(
       child: Padding(
@@ -478,7 +588,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            Row(
+              children: [
+                Text(title,
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w700)),
+                const Spacer(),
+                if (trailing != null) trailing,
+              ],
+            ),
             const SizedBox(height: 2),
             Text(
               subtitle,
