@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 
 import '../models/course.dart';
 import '../models/schedule.dart';
@@ -111,6 +111,7 @@ class WeekTimetableState extends State<WeekTimetable> {
   static const double rowHeight = 54;
   static const double rowGap = 3;
   static const double _timeColWidth = 38;
+  static const double _headerHeight = 34;
   static const int _initialPage = 500;
 
   late final PageController _pageController;
@@ -242,8 +243,7 @@ class WeekTimetableState extends State<WeekTimetable> {
 
   double _gridHeight(Map<int, (String, String)> periodMap) {
     final rows = rowCountFor(periodMap, const []);
-    // 表头(28) + 行数 × 行高 + 行间 gap
-    return 28 + rows * rowHeight + (rows - 1) * rowGap;
+    return _headerHeight + rows * rowHeight + (rows - 1) * rowGap;
   }
 
   // 多选状态与「点击空格子出加号」的状态都放在这里：
@@ -351,7 +351,9 @@ class WeekTimetableState extends State<WeekTimetable> {
       builder: (context, constraints) {
         final dayWidth = (constraints.maxWidth - _timeColWidth) / 7;
         final rowsHeight = rowCount * rowHeight + (rowCount - 1) * rowGap;
-        return Column(
+        // 视口高度不足（如小屏手机）时允许页面纵向滚动，避免表头 + 网格溢出
+        return SingleChildScrollView(
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -359,13 +361,13 @@ class WeekTimetableState extends State<WeekTimetable> {
                 // 左上角月份角格（WakeUp 式：月份贴在最左，与星期表头同行）
                 SizedBox(
                   width: _timeColWidth,
-                  height: 28,
+                  height: _headerHeight,
                   child: _MonthCell(month: weekStart.month),
                 ),
                 for (var day = 0; day < 7; day++)
                   SizedBox(
                     width: dayWidth,
-                    height: 28,
+                    height: _headerHeight,
                     child: _HeaderCell(
                       date: weekStart.add(Duration(days: day)),
                       today: today,
@@ -422,6 +424,7 @@ class WeekTimetableState extends State<WeekTimetable> {
               ],
             ),
           ],
+        ),
         );
       },
     );
@@ -810,7 +813,7 @@ class _DayColumn extends StatelessWidget {
   }
 
   /// 块定位：左右各留 0.5 边距，簇内按 [leftFraction]/[widthFraction] 切分列宽；
-  /// 每块左右再各让 1.5px，相邻卡片间形成 3px 间隙。
+  /// 每块左右各让 0.75px（相邻卡片间隙 1.5px），让卡片尽量填满当天列。
   Widget _positioned({
     required double top,
     required double height,
@@ -825,18 +828,14 @@ class _DayColumn extends StatelessWidget {
       left: 0.5 + leftFraction * inner,
       width: widthFraction * inner,
       child: Padding(
-        padding: const EdgeInsets.all(1),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 1.5),
-          child: child,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 0.75),
+        child: child,
       ),
     );
   }
 }
 
-/// 课程块：Notion / Apple 日历式——浅底（课色 13% 透明度）+ 3px 实色左条
-/// + 深色文字，1px 同色系描边；课名 w600 两行省略，教室 60% 透明度小字。
+/// 课程块按可用高度排版。地点分为楼名和教室号，窄列也可以换行。
 class _CourseBlock extends StatelessWidget {
   const _CourseBlock({
     required this.schedule,
@@ -848,17 +847,68 @@ class _CourseBlock extends StatelessWidget {
   final Color color;
   final bool selected;
 
-  /// 深色文字（在浅底上保持高级感，不用白字压饱和色）
   static const Color _textColor = Color(0xFF3A4152);
-
-  static const double _titleLineHeight = 10 * 1.2;
-  static const double _locationLineHeight = 8.5 * 1.2;
   static const double _checkIconHeight = 11;
+  static const TextStyle _titleStyle = TextStyle(
+    fontSize: 10,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+    color: _textColor,
+  );
+  static const TextStyle _locationStyle = TextStyle(
+    fontSize: 9,
+    height: 1.2,
+    color: Color(0xFF606675),
+  );
+  static const TextStyle _roomStyle = TextStyle(
+    fontSize: 9,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+    color: _textColor,
+  );
+
+  // 仅在卡片上用约定俗成的短名，课程详情保留原名。
+  static const Map<String, String> _shortNames = {
+    '毛泽东思想和中国特色社会主义理论体系概论': '毛概',
+    '习近平新时代中国特色社会主义思想概论': '习概',
+    '马克思主义基本原理': '马原',
+    '思想道德修养与法律基础': '思修',
+    '思想道德与法治': '思修',
+    '中国近现代史纲要': '近代史',
+  };
+
+  /// 把「文渊楼 C 座 129」拆成楼名「文渊楼」+ 房间号「C129」。
+  /// 解析不出房间号时返回 null，退回整串显示。
+  static _LocationParts? _splitLocation(String location) {
+    final text = location.trim();
+    if (text.isEmpty) return null;
+    // 楼名 + 字母 + 可选「座/区/楼」+ 房间号：教学楼A301 / 文渊楼 C 座 129
+    final withLetter = RegExp(r'^(.*?)([A-Za-z])\s*[座区楼]?\s*(\d{2,4})$')
+        .firstMatch(text);
+    if (withLetter != null) {
+      return _LocationParts(
+        withLetter.group(1)!.trim(),
+        '${withLetter.group(2)}${withLetter.group(3)}',
+      );
+    }
+    // 带连字符的房间号：教三 3-201
+    final ranged = RegExp(r'^(.*?)(\d{1,3}-\d{1,4})$').firstMatch(text);
+    if (ranged != null) {
+      return _LocationParts(ranged.group(1)!.trim(), ranged.group(2)!);
+    }
+    // 纯数字房间号：教学楼 301 / 129
+    final digits = RegExp(r'^(.*?)(\d{2,4})$').firstMatch(text);
+    if (digits != null) {
+      return _LocationParts(digits.group(1)!.trim(), digits.group(2)!);
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final location = schedule.location?.trim() ?? '';
     final locationText = location.isEmpty ? '地点待确认' : location;
+    final parts = _splitLocation(location);
     return Container(
       clipBehavior: Clip.hardEdge,
       decoration: BoxDecoration(
@@ -877,73 +927,140 @@ class _CourseBlock extends StatelessWidget {
           // 左侧 3px 实色竖条
           Container(width: 3, color: color.withValues(alpha: 0.85)),
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final contentHeight = constraints.maxHeight -
-                    5 - // 上下内边距
-                    (selected ? _checkIconHeight : 0);
-                // 课名最多 2 行（省略号），地点最多 2 行；放不下就只显示课名
-                final int locationLines;
-                if (contentHeight < _titleLineHeight + _locationLineHeight) {
-                  locationLines = 0;
-                } else if (contentHeight >=
-                    _titleLineHeight + 2 * _locationLineHeight) {
-                  locationLines = 2;
-                } else {
-                  locationLines = 1;
-                }
-                const maxTitleLines = 2;
-                final titleLines = ((contentHeight -
-                            locationLines * _locationLineHeight) /
-                        _titleLineHeight)
-                    .floor()
-                    .clamp(1, maxTitleLines);
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(3.5, 2.5, 3.5, 2.5),
-                  child: Column(
-                  mainAxisSize: MainAxisSize.max,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (selected)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 1),
-                        child: Icon(Icons.check_circle,
-                            size: 10, color: color.withValues(alpha: 0.9)),
-                      ),
-                    Text(
-                      schedule.title,
-                      maxLines: titleLines,
-                      overflow: TextOverflow.ellipsis,
-                      softWrap: true,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        height: 1.2,
-                        fontWeight: FontWeight.w600,
-                        color: _textColor,
-                      ),
-                    ),
-                    if (locationLines > 0)
-                      Text(
-                        locationText,
-                        maxLines: locationLines,
-                        overflow: TextOverflow.ellipsis,
-                        softWrap: true,
-                        style: TextStyle(
-                          fontSize: 8.5,
-                          height: 1.2,
-                          color: _textColor.withValues(alpha: 0.6),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1.5, vertical: 2.5),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final height = constraints.maxHeight -
+                      (selected ? _checkIconHeight : 0);
+                  final title = _shortNames[schedule.title] ?? schedule.title;
+                  final room = parts?.room ?? '';
+                  final place = parts?.building ?? locationText;
+                  final titleHeights =
+                      _lineHeights(context, title, _titleStyle, width);
+                  final roomHeights =
+                      _lineHeights(context, room, _roomStyle, width);
+                  final placeHeights =
+                      _lineHeights(context, place, _locationStyle, width);
+                  // 先给课名和教室号留空间，再让楼名（或自由格式地点）使用余量。
+                  // 楼名允许换行，只要卡片实际放得下。
+                  final firstTitleHeight =
+                      titleHeights.length > 1 ? titleHeights[1] : 0.0;
+                  final roomBudget = roomHeights.length > 1 &&
+                          firstTitleHeight + roomHeights[1] <= height
+                      ? height - firstTitleHeight
+                      : height;
+                  final roomLines = _linesThatFit(roomHeights, roomBudget);
+                  final textHeight = height - roomHeights[roomLines];
+                  final reservedPlaceHeight =
+                      placeHeights.length > 1 ? placeHeights[1] : 0.0;
+                  final minTitleLines = _linesThatFit(
+                    titleHeights,
+                    textHeight - reservedPlaceHeight,
+                  ).clamp(0, 2);
+                  final reservedTitleHeight = minTitleLines > 0
+                      ? titleHeights[minTitleLines]
+                      : firstTitleHeight <= textHeight
+                          ? firstTitleHeight
+                          : 0.0;
+                  final placeLines = _linesThatFit(
+                    placeHeights,
+                    textHeight - reservedTitleHeight,
+                  );
+                  final titleLines = _linesThatFit(
+                    titleHeights,
+                    textHeight - placeHeights[placeLines],
+                  );
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (selected)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 1),
+                          child: Icon(
+                            Icons.check_circle,
+                            size: 10,
+                            color: color.withValues(alpha: 0.9),
+                          ),
                         ),
-                      ),
-                  ],
-                ),
-                );
-              },
+                      if (titleLines > 0)
+                        Text(
+                          title,
+                          maxLines: titleLines,
+                          overflow: TextOverflow.ellipsis,
+                          style: _titleStyle,
+                        ),
+                      if (placeLines > 0)
+                        Text(
+                          place,
+                          maxLines: placeLines,
+                          overflow: TextOverflow.ellipsis,
+                          style: _locationStyle,
+                        ),
+                      if (roomLines > 0)
+                        Text(
+                          room,
+                          maxLines: roomLines,
+                          overflow: TextOverflow.ellipsis,
+                          style: _roomStyle,
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ],
       ),
     );
   }
+
+  // 第 n 个值是实际排版前 n 行占用的高度，与 Text 使用同一宽度和文字缩放。
+  static List<double> _lineHeights(
+    BuildContext context,
+    String text,
+    TextStyle style,
+    double width,
+  ) {
+    if (text.isEmpty || width <= 0) return [0];
+    final defaults = DefaultTextStyle.of(context);
+    var resolvedStyle = defaults.style.merge(style);
+    if (MediaQuery.boldTextOf(context)) {
+      resolvedStyle = resolvedStyle.copyWith(fontWeight: FontWeight.bold);
+    }
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: resolvedStyle),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+      textHeightBehavior: defaults.textHeightBehavior ??
+          DefaultTextHeightBehavior.maybeOf(context),
+    )..layout(maxWidth: width);
+    try {
+      final heights = <double>[0];
+      for (final line in painter.computeLineMetrics()) {
+        heights.add(heights.last + line.height);
+      }
+      return heights;
+    } finally {
+      painter.dispose();
+    }
+  }
+
+  static int _linesThatFit(List<double> heights, double availableHeight) {
+    return heights.lastIndexWhere((height) => height <= availableHeight)
+        .clamp(0, heights.length - 1);
+  }
+}
+
+/// 地点拆分结果：楼名（可为空）+ 房间号。
+class _LocationParts {
+  const _LocationParts(this.building, this.room);
+
+  final String building;
+  final String room;
 }
 
 /// 折叠块：「N 门课」+ 去重教室，点击弹窗逐条查看。

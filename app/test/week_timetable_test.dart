@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:schedule_extract_app/models/schedule.dart';
@@ -60,9 +61,59 @@ void main() {
     ]);
 
     expect(find.text('操作系统'), findsOneWidget);
-    expect(find.text('文宗楼1-106'), findsOneWidget);
+    // 地点拆分显示：楼名一行 + 房间号一行
+    expect(find.text('文宗楼'), findsOneWidget);
+    expect(find.text('1-106'), findsOneWidget);
     // 时间列显示默认作息的开始时刻
     expect(find.text('08:20'), findsOneWidget);
+  });
+
+  testWidgets('窄屏课程块完整显示楼名、教室号和可换行的地点', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 680));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final monday = mondayOfThisWeek();
+    final time = DateTime(monday.year, monday.month, monday.day, 8, 20);
+
+    await pumpTimetable(tester, [
+      course(
+        title: 'Java 程序设计',
+        start: time,
+        end: time.add(const Duration(minutes: 95)),
+        location: '文渊楼 C 座 129',
+      ),
+      course(
+        id: 2,
+        title: '手球（三）',
+        start: time.add(const Duration(days: 1)),
+        end: time.add(const Duration(days: 1, minutes: 95)),
+        location: '长清湖校区手球场',
+      ),
+      course(
+        id: 3,
+        title: '毛概',
+        start: time.add(const Duration(days: 2)),
+        end: time.add(const Duration(days: 2, minutes: 45)),
+        location: '文宗楼1-106',
+      ),
+    ]);
+
+    for (final label in [
+      'Java 程序设计',
+      '文渊楼',
+      'C129',
+      '长清湖校区手球场',
+      '文宗楼',
+      '1-106',
+    ]) {
+      final text = find.text(label);
+      expect(text, findsOneWidget);
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      final lastCharacter = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: label.length - 1, extentOffset: label.length),
+      );
+      expect(lastCharacter, isNotEmpty, reason: '应显示完整文字：$label');
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('同一门课同名同色，不同课不同名才可能异色', (tester) async {
