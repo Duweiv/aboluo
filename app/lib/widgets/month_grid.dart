@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../models/schedule.dart';
 import '../theme/app_theme.dart';
-import 'week_timetable.dart' show courseBlockColor;
 
 /// 自绘的月历网格。
 ///
@@ -14,6 +13,7 @@ class MonthGrid extends StatelessWidget {
     required this.month,
     required this.selectedDay,
     required this.schedulesByDay,
+    required this.courseColor,
     required this.onSelect,
   });
 
@@ -21,6 +21,7 @@ class MonthGrid extends StatelessWidget {
   final DateTime month;
   final DateTime selectedDay;
   final Map<DateTime, List<Schedule>> schedulesByDay;
+  final Color Function(String) courseColor;
   final ValueChanged<DateTime> onSelect;
 
   /// 归一化成"当天零点"，作为 Map 的 key
@@ -66,6 +67,7 @@ class MonthGrid extends StatelessWidget {
                   isToday: normalize(date) == today,
                   isSelected: normalize(date) == selected,
                   items: dayItems,
+                  courseColor: courseColor,
                   onTap: inMonth ? () => onSelect(normalize(date)) : null,
                 ),
               );
@@ -83,6 +85,7 @@ class _DayCell extends StatelessWidget {
     required this.isToday,
     required this.isSelected,
     required this.items,
+    required this.courseColor,
     required this.onTap,
   });
 
@@ -91,20 +94,20 @@ class _DayCell extends StatelessWidget {
   final bool isToday;
   final bool isSelected;
   final List<Schedule> items;
+  final Color Function(String) courseColor;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    // 最多展示 3 个类型色点，超出用 +N 表示。
-    // 课程（上课日）用课表色 + 低对比度小点；考试/作业/手动日程等用强调色大点。
+    // 最多展示 3 个色点。课程用课表卡片原色，其他日程用类型色。
     final dots = <_DayDot>[];
     for (final item in items) {
       final isCourse = item.type == ScheduleType.course;
       final color = isCourse
-          ? courseBlockColor(item.title)
+          ? courseColor(item.title)
           : item.type.color;
-      if (!dots.any((dot) => dot.color == color && dot.muted == isCourse)) {
-        dots.add(_DayDot(color: color, muted: isCourse));
+      if (!dots.any((dot) => dot.color == color && dot.isCourse == isCourse)) {
+        dots.add(_DayDot(color: color, isCourse: isCourse));
       }
     }
     final visibleDots = dots.take(3).toList();
@@ -165,13 +168,11 @@ class _DayCell extends StatelessWidget {
                 children: [
                   for (final dot in visibleDots)
                     Container(
-                      width: dot.muted ? 3 : 4.5,
-                      height: dot.muted ? 3 : 4.5,
+                      width: dot.isCourse ? 4 : 4.5,
+                      height: dot.isCourse ? 4 : 4.5,
                       margin: const EdgeInsets.symmetric(horizontal: 1),
                       decoration: BoxDecoration(
-                        color: dot.muted
-                            ? dot.color.withValues(alpha: 0.5)
-                            : dot.color,
+                        color: dot.color,
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -190,10 +191,10 @@ class _DayCell extends StatelessWidget {
   }
 }
 
-/// 日历上的类型色点：muted 表示低对比度（上课日），否则是强调色。
+/// 日历上的课程色点和日程类型色点。
 class _DayDot {
-  const _DayDot({required this.color, required this.muted});
+  const _DayDot({required this.color, required this.isCourse});
 
   final Color color;
-  final bool muted;
+  final bool isCourse;
 }

@@ -14,6 +14,7 @@ class CalendarScreen extends StatefulWidget {
   const CalendarScreen({
     super.key,
     required this.schedules,
+    required this.courseColor,
     required this.onEdit,
     required this.onRefresh,
     required this.onAddSchedule,
@@ -27,6 +28,7 @@ class CalendarScreen extends StatefulWidget {
   });
 
   final List<Schedule> schedules;
+  final Color Function(String) courseColor;
   final ValueChanged<Schedule> onEdit;
   final Future<void> Function() onRefresh;
 
@@ -161,6 +163,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                         ],
                       ),
                       MonthGrid(
+                        courseColor: widget.courseColor,
                         month: _month,
                         selectedDay: _selected,
                         schedulesByDay: byDay,
@@ -221,6 +224,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 itemBuilder: (context, index) {
                   final schedule = dayItems[index];
                   return ScheduleTile(
+                    courseColor: widget.courseColor,
                     schedule: schedule,
                     selected: schedule.id > 0 &&
                         widget.selectedIds.contains(schedule.id),

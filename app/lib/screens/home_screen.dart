@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/course.dart';
 import '../models/schedule.dart';
 import '../theme/app_theme.dart';
+import '../theme/course_colors.dart';
 import '../services/course_expansion.dart';
 import '../services/course_store.dart';
 import '../services/export_service.dart';
@@ -37,6 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // 课程虚拟展开依赖的学期配置（随 _load 刷新）
   DateTime? _termStart;
+  List<PeriodMapEntry> _periodEntries = const [];
   Map<int, (String, String)> _periodMap = const {};
 
   bool _loading = true;
@@ -88,7 +90,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final schedules = await _store.getAll();
     final courses = await _courseStore.getAll();
     final termStart = await LocalSettingsStore.loadTermStart();
-    final periodMap = await LocalSettingsStore.resolvePeriodMap();
+    final periodEntries = await LocalSettingsStore.loadPeriodMap();
+    final periodMap =
+        await LocalSettingsStore.resolvePeriodMap(entries: periodEntries);
     final enabled = await SettingsService.loadNotifyEnabled();
     final remind = await SettingsService.loadDefaultRemind();
     if (!mounted) return;
@@ -96,6 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _schedules = schedules.toList();
       _courses = courses.toList();
       _termStart = termStart;
+      _periodEntries = periodEntries;
       _periodMap = periodMap;
       _notifyEnabled = enabled;
       _defaultRemind = remind;
@@ -118,12 +123,15 @@ class _HomeScreenState extends State<HomeScreen> {
       final schedules = await _store.getAll(forceReload: true);
       final courses = await _courseStore.getAll(forceReload: true);
       final termStart = await LocalSettingsStore.loadTermStart();
-      final periodMap = await LocalSettingsStore.resolvePeriodMap();
+      final periodEntries = await LocalSettingsStore.loadPeriodMap();
+      final periodMap =
+          await LocalSettingsStore.resolvePeriodMap(entries: periodEntries);
       if (!mounted) return;
       setState(() {
         _schedules = schedules.toList();
         _courses = courses.toList();
         _termStart = termStart;
+        _periodEntries = periodEntries;
         _periodMap = periodMap;
         _loading = false;
         // 数据变了（导入后被删过），把已经不存在 id 从选中集合里摘掉
@@ -299,6 +307,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final courseColor = assignCourseColors([
+      for (final course in _courses) course.title,
+      for (final schedule in _schedules) schedule.title,
+    ]);
     return Scaffold(
       appBar: AppBar(
         // 压矮顶栏，突出月历/课表主体（WakeUp 几乎没有顶栏）
@@ -378,7 +390,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 if (_index == 1)
                   IconButton(
-                    onPressed: () => _timetableKey.currentState?.openImportSheet(),
+                    onPressed: _loading
+                        ? null
+                        : () => _timetableKey.currentState?.openImportSheet(),
                     icon: const Icon(Icons.upload_file_outlined, size: 20),
                     tooltip: '导入课表',
                     visualDensity: VisualDensity.compact,
@@ -395,6 +409,7 @@ class _HomeScreenState extends State<HomeScreen> {
         index: _index,
         children: [
           CalendarScreen(
+            courseColor: courseColor,
             // 月历显示：真实日程 + 课程虚拟实例（负 id 点开走课程表单）
             schedules: _displaySchedules,
             loading: _loading,
@@ -414,9 +429,12 @@ class _HomeScreenState extends State<HomeScreen> {
             onClearSelection: () => setState(() => _selectedIds = <int>{}),
           ),
           TimetableScreen(
+            courseColor: courseColor,
             key: _timetableKey,
             schedules: _schedules,
             courses: _courses,
+            termStart: _termStart,
+            periodMap: _periodMap,
             onEdit: _handleEdit,
             store: _store,
             courseStore: _courseStore,
@@ -440,6 +458,8 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           SettingsScreen(
             scheduleCount: _schedules.length,
+            termStart: _termStart,
+            periodEntries: _periodEntries,
             onDataChanged: _load,
           ),
         ],

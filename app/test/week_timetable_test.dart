@@ -2,7 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:schedule_extract_app/models/course.dart';
 import 'package:schedule_extract_app/models/schedule.dart';
+import 'package:schedule_extract_app/services/course_store.dart';
+import 'package:schedule_extract_app/services/weeks.dart';
+import 'package:schedule_extract_app/widgets/course_form_sheet.dart';
+import 'package:schedule_extract_app/services/local_settings_store.dart';
+import 'package:schedule_extract_app/theme/course_colors.dart';
+import 'package:schedule_extract_app/widgets/month_grid.dart';
 import 'package:schedule_extract_app/widgets/week_timetable.dart';
 
 /// 本周周一（零点），课程数据都以它为锚点生成。
@@ -29,16 +36,21 @@ Schedule course({
     );
 
 Future<void> pumpTimetable(WidgetTester tester, List<Schedule> schedules) async {
+  final periodMap = await LocalSettingsStore.resolvePeriodMap();
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
         body: SingleChildScrollView(
-          child: WeekTimetable(schedules: schedules, onEdit: (_) {}),
+          child: WeekTimetable(
+            schedules: schedules,
+            termStart: null,
+            periodMap: periodMap,
+            onEdit: (_) {},
+          ),
         ),
       ),
     ),
   );
-  // initState 异步加载节次对照（mock prefs 立即完成）
   await tester.pumpAndSettle();
 }
 
@@ -47,6 +59,41 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+
+  testWidgets('窄屏编辑课程的节次下拉可展开且不溢出', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final periods = await LocalSettingsStore.resolvePeriodMap();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CourseFormSheet(
+            store: CourseStore(),
+            periodMap: periods,
+            course: const Course(
+              id: 1,
+              title: '操作系统',
+              weekday: DateTime.monday,
+              startPeriod: 9,
+              endPeriod: 10,
+              weeksSpec: WeekSpec(),
+            ),
+          ),
+        ),
+      ),
+    );
+    final startField = find.widgetWithText(DropdownButtonFormField<int>, '起始节');
+    final endField = find.widgetWithText(DropdownButtonFormField<int>, '结束节');
+    expect(startField, findsOneWidget);
+    expect(endField, findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.ensureVisible(endField);
+    await tester.tap(endField);
+    await tester.pumpAndSettle();
+    expect(find.text('第10节 20:00-20:50').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('渲染课程块：课名、教室、节次行', (tester) async {
@@ -69,7 +116,7 @@ void main() {
   });
 
   testWidgets('窄屏课程块完整显示楼名、教室号和可换行的地点', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(320, 680));
+    await tester.binding.setSurfaceSize(const Size(320, 600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final monday = mondayOfThisWeek();
     final time = DateTime(monday.year, monday.month, monday.day, 8, 20);
@@ -113,6 +160,11 @@ void main() {
       );
       expect(lastCharacter, isNotEmpty, reason: '应显示完整文字：$label');
     }
+    final lastPeriodEnd = find.text('20:50');
+    expect(lastPeriodEnd.hitTestable(), findsNothing);
+    await tester.ensureVisible(lastPeriodEnd);
+    await tester.pumpAndSettle();
+    expect(lastPeriodEnd.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -124,8 +176,89 @@ void main() {
     );
     // 自算哈希应跨调用稳定
     expect(courseBlockColor('高等数学'), courseBlockColor('高等数学'));
-    // 8 种色板内的颜色都在色板里
+    // 首选色仍来自课程色板。
     expect(courseBlockPalette.contains(courseBlockColor('面向对象程序设计')), isTrue);
+  });
+
+  testWidgets('同日的首选色冲突时使用不同实色，同名课程保持一致', (tester) async {
+    const firstTitle = '高等数学';
+    final firstColor = courseBlockColor(firstTitle);
+    final otherTitle = List.generate(200, (index) => '候选课程$index')
+        .firstWhere((title) => courseBlockColor(title) == firstColor);
+    final monday = mondayOfThisWeek();
+    final start = DateTime(monday.year, monday.month, monday.day, 8, 20);
+    final starts = [
+      start,
+      start.add(const Duration(minutes: 50)),
+      start.add(const Duration(days: 1)),
+    ];
+    final titles = [firstTitle, otherTitle, '$firstTitle★'];
+    final schedules = [
+      for (var i = 0; i < starts.length; i++)
+        course(
+          id: i + 1,
+          title: titles[i],
+          start: starts[i],
+          end: starts[i].add(const Duration(minutes: 45)),
+        ),
+    ];
+    await pumpTimetable(tester, schedules);
+
+    Container card(String title) => tester.widget<Container>(
+          find.ancestor(
+            of: find.text(title),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is Container &&
+                  widget.decoration is BoxDecoration &&
+                  courseBlockPalette.contains(
+                    (widget.decoration as BoxDecoration).color,
+                  ),
+            ),
+          ),
+        );
+    final first = card(firstTitle);
+    final other = card(otherTitle);
+    final same = card('$firstTitle★');
+    expect((first.decoration as BoxDecoration).color,
+        isNot((other.decoration as BoxDecoration).color));
+    expect((first.decoration as BoxDecoration).color,
+        (same.decoration as BoxDecoration).color);
+    expect(tester.getSize(find.byWidget(first)).height,
+        WeekTimetableState.rowHeight);
+    expect(
+      tester.getTopLeft(find.byWidget(other)).dy -
+          tester.getBottomLeft(find.byWidget(first)).dy,
+      WeekTimetableState.rowGap,
+      reason: '同日相邻节次的不同课程之间应有留白',
+    );
+
+    final colorOf = assignCourseColors(titles);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MonthGrid(
+            month: monday,
+            selectedDay: monday,
+            schedulesByDay: {monday: schedules.take(2).toList()},
+            courseColor: colorOf,
+            onSelect: (_) {},
+          ),
+        ),
+      ),
+    );
+    for (final block in [first, other]) {
+      final fill = (block.decoration as BoxDecoration).color;
+      expect(
+        find.byWidgetPredicate((widget) {
+          final decoration = widget is Container ? widget.decoration : null;
+          return decoration is BoxDecoration &&
+              decoration.shape == BoxShape.circle &&
+              decoration.color == fill;
+        }),
+        findsOneWidget,
+        reason: '日期下标须与课表卡片使用同一个实色',
+      );
+    }
   });
 
   testWidgets('左右滑动切换周次：上一周/下一周的课程正确显示', (tester) async {
@@ -181,12 +314,15 @@ void main() {
 
   testWidgets('点击课程块触发 onEdit', (tester) async {
     final monday = mondayOfThisWeek();
+    final periodMap = await LocalSettingsStore.resolvePeriodMap();
     var edited = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: WeekTimetable(
+              termStart: null,
+              periodMap: periodMap,
               schedules: [
                 course(
                   title: '操作系统',

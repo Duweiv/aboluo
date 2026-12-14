@@ -138,9 +138,11 @@ class LocalSettingsStore {
   /// 区段只声明首尾时刻：把区段的开始用于该区段第一节课、结束用于最后一节，
   /// 中间节次同样落到这个区间——不臆造每节课的具体时刻。
   /// 移植自后端 timetable.py 的 _resolve_period_map。
-  static Future<Map<int, (String, String)>> resolvePeriodMap() async {
+  static Future<Map<int, (String, String)>> resolvePeriodMap({
+    List<PeriodMapEntry>? entries,
+  }) async {
     final resolved = _expand(defaultPeriodEntries);
-    resolved.addAll(_expand(await loadPeriodMap()));
+    resolved.addAll(_expand(entries ?? await loadPeriodMap()));
     return resolved;
   }
 

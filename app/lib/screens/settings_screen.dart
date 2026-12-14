@@ -9,6 +9,7 @@ import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/constants.dart';
 import '../utils/formatters.dart';
+import '../widgets/term_start_picker.dart';
 
 /// 设置页：学期设置（第 1 周周一、节次时间对照）、通知、ICS 导出、本地数据。
 ///
@@ -17,10 +18,14 @@ class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.scheduleCount,
+    required this.termStart,
+    required this.periodEntries,
     this.onDataChanged,
   });
 
   final int scheduleCount;
+  final DateTime? termStart;
+  final List<PeriodMapEntry> periodEntries;
   final Future<void> Function()? onDataChanged;
 
   @override
@@ -35,11 +40,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _permissionGranted = true;
 
   /// 第 1 周起始日期；null 表示未配置，此时周次一律显示【待确认】
-  DateTime? _termStart;
+  DateTime? get _termStart => widget.termStart;
   bool _savingTerm = false;
 
   /// 节次时间对照表（每行一条，如 `3-4 10:05-10:50`）
-  List<PeriodMapEntry> _periodMap = const [];
+  List<PeriodMapEntry> get _periodMap => widget.periodEntries;
   bool _savingPeriod = false;
 
   /// 节次表的编辑模式：显示删除按钮与增改入口
@@ -49,8 +54,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _loadPreferences();
-    _loadTermStart();
-    _loadPeriodMap();
   }
 
   Future<void> _loadPreferences() async {
@@ -63,18 +66,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _defaultRemind = remind;
       _permissionGranted = granted;
     });
-  }
-
-  Future<void> _loadTermStart() async {
-    final termStart = await LocalSettingsStore.loadTermStart();
-    if (!mounted) return;
-    setState(() => _termStart = termStart);
-  }
-
-  Future<void> _loadPeriodMap() async {
-    final entries = await LocalSettingsStore.loadPeriodMap();
-    if (!mounted) return;
-    setState(() => _periodMap = entries);
   }
 
   /// 第 1 周周一：底部弹层里提供「选择日期」与「清除」
@@ -111,41 +102,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _pickTermStart() async {
-    final now = DateTime.now();
-    final initial = _termStart ?? DateTime(now.year, now.month, now.day);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial,
-      firstDate: DateTime(now.year - 5),
-      lastDate: DateTime(now.year + 5),
-      helpText: '选择第 1 周的周一',
-    );
-    if (picked == null) return;
-    if (picked.weekday != DateTime.monday) {
-      // 周次换算以周一为锚点，选错日期会整体错一周，这里直接提示而不是自动修正
-      _snack('请选择周一：第 1 周必须以周一为起点');
-      return;
-    }
-    setState(() => _savingTerm = true);
-    await LocalSettingsStore.saveTermStart(picked);
-    if (!mounted) return;
-    setState(() {
-      _termStart = picked;
-      _savingTerm = false;
-    });
-    _snack('已保存第 1 周起始日期');
-    await widget.onDataChanged?.call();
+    final picked = await pickTermStart(context, current: _termStart);
+    if (picked == null || !mounted) return;
+    await _saveTermStart(picked, '已保存第 1 周起始日期');
   }
 
-  Future<void> _clearTermStart() async {
+  Future<void> _clearTermStart() =>
+      _saveTermStart(null, '已清除，周次日期将显示为【待确认】');
+
+  Future<void> _saveTermStart(DateTime? date, String message) async {
     setState(() => _savingTerm = true);
-    await LocalSettingsStore.saveTermStart(null);
-    if (!mounted) return;
-    setState(() {
-      _termStart = null;
-      _savingTerm = false;
-    });
-    _snack('已清除，周次日期将显示为【待确认】');
+    try {
+      await LocalSettingsStore.saveTermStart(date);
+      if (!mounted) return;
+      await widget.onDataChanged?.call();
+      if (mounted) _snack(message);
+    } finally {
+      if (mounted) setState(() => _savingTerm = false);
+    }
   }
 
   Future<void> _addPeriodEntry() async {
@@ -165,8 +139,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await LocalSettingsStore.savePeriodMap(next);
       if (!mounted) return;
-      setState(() => _periodMap = next);
-      _snack('节次对照已保存');
+      await widget.onDataChanged?.call();
+      if (mounted) _snack('节次对照已保存');
     } on FormatException catch (error) {
       _snack(error.message);
     } finally {
@@ -179,8 +153,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await LocalSettingsStore.savePeriodMap(defaultPeriodEntries);
       if (!mounted) return;
-      setState(() => _periodMap = defaultPeriodEntries);
-      _snack('已填入默认作息（长清校区），可逐条修改后自动保存');
+      await widget.onDataChanged?.call();
+      if (mounted) _snack('已填入默认作息（长清校区），可逐条修改后自动保存');
     } on FormatException catch (error) {
       _snack(error.message);
     } finally {
@@ -194,7 +168,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await LocalSettingsStore.savePeriodMap(next);
       if (!mounted) return;
-      setState(() => _periodMap = next);
+      await widget.onDataChanged?.call();
     } on FormatException catch (error) {
       _snack(error.message);
     } finally {

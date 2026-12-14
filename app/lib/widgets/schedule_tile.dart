@@ -3,17 +3,17 @@ import 'package:flutter/material.dart';
 import '../models/schedule.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
-import 'week_timetable.dart' show courseBlockColor;
 
 /// 日程卡片：左侧时间、右侧内容，类型用颜色条区分。
 ///
-/// 课程条目的色条/标签用该课在课表里的配色（课名哈希），
+/// 课程条目的色条和标签用该课在课表里的配色，
 /// 其余类型用类型色；卡片尾部用「已结束」小标签表达过期状态，
 /// 课名本身不加删除线，长课名更好读。
 class ScheduleTile extends StatelessWidget {
   const ScheduleTile({
     super.key,
     required this.schedule,
+    required this.courseColor,
     this.onTap,
     this.showDate = false,
     this.selected = false,
@@ -21,6 +21,7 @@ class ScheduleTile extends StatelessWidget {
   });
 
   final Schedule schedule;
+  final Color Function(String) courseColor;
   final VoidCallback? onTap;
 
   /// 列表跨天展示时，在标题上方补一行日期
@@ -34,7 +35,7 @@ class ScheduleTile extends StatelessWidget {
 
   /// 条目强调色：课程用课表配色，其他类型用类型色
   Color get _accent => schedule.type == ScheduleType.course
-      ? courseBlockColor(schedule.title)
+      ? courseColor(schedule.title)
       : schedule.type.color;
 
   @override

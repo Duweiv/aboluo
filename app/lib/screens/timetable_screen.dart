@@ -15,6 +15,7 @@ import '../services/weeks.dart';
 import '../theme/app_theme.dart';
 import '../widgets/course_form_sheet.dart';
 import '../widgets/schedule_form_sheet.dart';
+import '../widgets/term_start_picker.dart';
 import '../widgets/week_timetable.dart';
 
 /// 课表页：周课表为主体，导入课表入口在 AppBar 右上角图标，
@@ -27,6 +28,9 @@ class TimetableScreen extends StatefulWidget {
     super.key,
     required this.schedules,
     required this.courses,
+    required this.termStart,
+    required this.periodMap,
+    required this.courseColor,
     required this.onEdit,
     required this.store,
     required this.courseStore,
@@ -41,6 +45,9 @@ class TimetableScreen extends StatefulWidget {
 
   /// 课程实体（课表按周次筛选渲染，点课程块整门编辑）
   final List<Course> courses;
+  final DateTime? termStart;
+  final Map<int, (String, String)> periodMap;
+  final Color Function(String) courseColor;
   final ValueChanged<Schedule> onEdit;
 
   final LocalScheduleStore store;
@@ -75,9 +82,23 @@ class TimetableScreenState extends State<TimetableScreen> {
       ),
       builder: (sheetContext) => _ImportSheet(
         courseStore: widget.courseStore,
-        onSaved: widget.onSaved,
+        onSaved: _onImported,
       ),
     );
+  }
+
+  Future<void> _onImported() async {
+    if (!mounted) return;
+    try {
+      await widget.onSaved();
+    } finally {
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _weekKey.currentState?.showWeekWithCourses();
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      }
+    }
   }
 
   /// 点击 AppBar 左上角标题时由外层调用：课表回到本周
@@ -86,7 +107,7 @@ class TimetableScreenState extends State<TimetableScreen> {
   /// 点击空白节次格子：弹窗选择新建课程或新建日程（预填日期与节次时间）
   Future<void> _onEmptyCellTap(DateTime day, int period) async {
     if (widget.selectionMode) return;
-    final periodMap = await LocalSettingsStore.resolvePeriodMap();
+    final periodMap = widget.periodMap;
     final entry = periodMap[period];
     if (!mounted) return;
     if (entry == null) {
@@ -150,8 +171,7 @@ class TimetableScreenState extends State<TimetableScreen> {
 
   /// 点击课程块：整门课编辑
   Future<void> _onEditCourse(Course course) async {
-    final periodMap = await LocalSettingsStore.resolvePeriodMap();
-    if (!mounted) return;
+    final periodMap = widget.periodMap;
     final saved = await CourseFormSheet.show(
       context,
       store: widget.courseStore,
@@ -192,6 +212,9 @@ class TimetableScreenState extends State<TimetableScreen> {
           key: _weekKey,
           schedules: widget.schedules,
           courses: widget.courses,
+          termStart: widget.termStart,
+          periodMap: widget.periodMap,
+          courseColor: widget.courseColor,
           onEdit: widget.onEdit,
           selectionMode: widget.selectionMode,
           selectedIds: widget.selectedIds,
@@ -230,7 +253,8 @@ class _ImportSheetState extends State<_ImportSheet> {
   bool _importing = false;
   String? _error;
 
-  bool get _canParse => _pickedFile != null && !_busy;
+  bool get _canChangeFile => !_busy && !_importing;
+  bool get _canParse => _pickedFile != null && _canChangeFile;
 
   @override
   Widget build(BuildContext context) {
@@ -274,12 +298,14 @@ class _ImportSheetState extends State<_ImportSheet> {
             const SizedBox(height: 12),
             _FilePickerBox(
               file: _pickedFile,
-              onPick: _pickFile,
-              onClear: () => setState(() {
-                _pickedFile = null;
-                _timetable = null;
-                _error = null;
-              }),
+              onPick: _canChangeFile ? _pickFile : null,
+              onClear: _canChangeFile
+                  ? () => setState(() {
+                      _pickedFile = null;
+                      _timetable = null;
+                      _error = null;
+                    })
+                  : null,
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
@@ -304,7 +330,7 @@ class _ImportSheetState extends State<_ImportSheet> {
                   child: _TimetableCard(
                     parse: _timetable!,
                     importing: _importing,
-                    onImport: _importTimetable,
+                    onImport: _busy ? null : _importTimetable,
                   ),
                 ),
               ),
@@ -322,7 +348,7 @@ class _ImportSheetState extends State<_ImportSheet> {
         allowedExtensions: const ['pdf'],
         withData: true,
       );
-      if (picked == null || picked.files.isEmpty) return;
+      if (!mounted || picked == null || picked.files.isEmpty) return;
       final file = picked.files.first;
       if (file.size > 8 * 1024 * 1024) {
         setState(() => _error = '文件超过 8MB，请拆分后再处理');
@@ -334,6 +360,7 @@ class _ImportSheetState extends State<_ImportSheet> {
         _error = null;
       });
     } on Exception catch (error) {
+      if (!mounted) return;
       setState(() => _error = '选择文件失败：$error');
     }
   }
@@ -354,17 +381,10 @@ class _ImportSheetState extends State<_ImportSheet> {
       _error = null;
     });
 
-    final bytes = await _fileBytes(file);
-    if (bytes == null) {
-      setState(() {
-        _error = '无法读取文件内容';
-        _busy = false;
-      });
-      return;
-    }
-
-    final periodMap = await LocalSettingsStore.resolvePeriodMap();
     try {
+      final bytes = await _fileBytes(file);
+      if (bytes == null) throw const FormatException('无法读取文件内容');
+      final periodMap = await LocalSettingsStore.resolvePeriodMap();
       final parse = await parseTimetablePdf(bytes, periodMap);
       if (!mounted) return;
       setState(() {
@@ -384,42 +404,69 @@ class _ImportSheetState extends State<_ImportSheet> {
   /// 把核对过的课表行导入为课程实体（一门课一份，不再按周展开成散日程）
   Future<void> _importTimetable() async {
     final parse = _timetable;
-    if (parse == null || parse.rows.isEmpty) return;
+    if (_busy || _importing || parse == null || parse.rows.isEmpty) return;
+    final sourceFilename = _pickedFile?.name;
+    final onSaved = widget.onSaved;
 
     setState(() {
       _importing = true;
       _error = null;
     });
 
+    String message;
     try {
+      final savedTermStart = await LocalSettingsStore.loadTermStart();
+      if (!mounted) return;
+      final needsTermStart = savedTermStart?.weekday != DateTime.monday;
+      final termStart = needsTermStart
+          ? await pickTermStart(context)
+          : savedTermStart;
+      if (!mounted || termStart == null) return;
+
       final rows = parse.rows.map(_toRowInput).toList();
-      final periodMap = await LocalSettingsStore.resolvePeriodMap();
+      final entries = await LocalSettingsStore.loadPeriodMap();
+      final periodMap =
+          await LocalSettingsStore.resolvePeriodMap(entries: entries);
+      if (!mounted) return;
       final outcome = await widget.courseStore.importCourses(
         rows,
         periodMap: periodMap,
-        sourceFilename: _pickedFile?.name,
+        sourceFilename: sourceFilename,
       );
-      if (!mounted) return;
-      setState(() => _importing = false);
 
+      final skipReasons = outcome.skipped.map((e) => e.reason).toSet().join('、');
+      if (outcome.created == 0 && outcome.duplicates == 0) {
+        throw FormatException(
+          skipReasons.isEmpty ? '没有可导入的课程' : '没有可导入的课程：$skipReasons',
+        );
+      }
+      if (entries.isEmpty) {
+        await LocalSettingsStore.savePeriodMap(defaultPeriodEntries);
+      }
+      if (needsTermStart) await LocalSettingsStore.saveTermStart(termStart);
       final skipSummary = outcome.skipped.isEmpty
           ? ''
-          : '；跳过 ${outcome.skipped.length} 项（${outcome.skipped.map((e) => e.reason).toSet().join('、')}）';
-      final message =
+          : '；跳过 ${outcome.skipped.length} 项（$skipReasons）';
+      message =
           '导入完成：新增 ${outcome.created} 门课程，重复 ${outcome.duplicates} 门$skipSummary';
-      // 先发 SnackBar 再关弹层：pop 之后弹层 context 会被卸载
+    } on Exception catch (error) {
+      if (mounted) {
+        setState(() {
+          _error = error is FormatException ? error.message : '导入失败：$error';
+        });
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+
+    if (mounted) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message)));
       Navigator.of(context).pop();
-      await widget.onSaved();
-    } on FormatException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _importing = false;
-      });
     }
+    await onSaved();
   }
 
   /// 把解析结果转成导入输入（周次优先用文本解析，缺文本时退回起止周 + 单双）
@@ -477,8 +524,8 @@ class _FilePickerBox extends StatelessWidget {
   });
 
   final PlatformFile? file;
-  final VoidCallback onPick;
-  final VoidCallback onClear;
+  final VoidCallback? onPick;
+  final VoidCallback? onClear;
 
   @override
   Widget build(BuildContext context) {
@@ -587,7 +634,7 @@ class _TimetableCard extends StatelessWidget {
 
   final TimetableParse parse;
   final bool importing;
-  final VoidCallback onImport;
+  final VoidCallback? onImport;
 
   @override
   Widget build(BuildContext context) {

@@ -1,49 +1,13 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 
 import '../models/course.dart';
 import '../models/schedule.dart';
 import '../services/course_expansion.dart';
-import '../services/local_settings_store.dart';
 import '../services/period_placement.dart';
+import '../services/weeks.dart';
 import '../theme/app_theme.dart';
+import '../theme/course_colors.dart';
 import '../utils/formatters.dart';
-
-/// 课程块色板：莫兰迪/雾感低饱和色。
-///
-/// 块的实际呈现是「色值 13% 透明度浅底 + 3px 实色左条 + 深色文字」，
-/// 色板里的色值只作为点缀色（左条/描边/聚合标记）。
-const List<Color> courseBlockPalette = [
-  Color(0xFF8FA6C4), // 雾蓝
-  Color(0xFFC9A0A0), // 灰豆沙
-  Color(0xFF9DB5A0), // 鼠尾草绿
-  Color(0xFFA9A3C4), // 燕麦灰紫
-  Color(0xFFD4B896), // 暖沙
-];
-
-/// 按课名取块颜色：同一门课（同名）全学期同色。
-///
-/// 用自算哈希而不是 `String.hashCode`：后者不保证跨进程稳定，
-/// 重启后颜色会跳变。规范化（去装饰符/空白）后哈希，
-/// 「操作系统★」和「操作系统」同色。
-Color courseBlockColor(String rawTitle) {
-  var normalized = stripTitleDecorations(rawTitle);
-  if (normalized.isEmpty) normalized = rawTitle;
-  var hash = 0;
-  for (final rune in normalized.runes) {
-    hash = (hash * 31 + rune) & 0x7FFFFFFF;
-  }
-  return courseBlockPalette[hash % courseBlockPalette.length];
-}
-
-/// 去掉标题里的装饰符（★☆ 等）与空白，只留正文。
-String stripTitleDecorations(String raw) {
-  const decorations = '★☆✦✧✩✪✫✬✭✮✯✰※◆◇●○■□▲△▼▽►▸◄◂▪▫•·＊*';
-  var title = raw;
-  for (final rune in decorations.runes) {
-    title = title.replaceAll(String.fromCharCode(rune), '');
-  }
-  return title.replaceAll(RegExp(r'\s+'), '');
-}
 
 /// 课表左上角标题信息：周次文本（如「第 14 周 周六」）+ 日期文本（固定今天）。
 class WeekHeaderInfo {
@@ -67,6 +31,9 @@ class WeekTimetable extends StatefulWidget {
     super.key,
     required this.schedules,
     required this.onEdit,
+    required this.termStart,
+    required this.periodMap,
+    this.courseColor,
     this.courses = const <Course>[],
     this.selectionMode = false,
     this.selectedIds = const <int>{},
@@ -77,6 +44,9 @@ class WeekTimetable extends StatefulWidget {
   });
 
   final List<Schedule> schedules;
+  final DateTime? termStart;
+  final Map<int, (String, String)> periodMap;
+  final Color Function(String)? courseColor;
 
   /// 课程实体（按所看周的周次筛选后渲染）
   final List<Course> courses;
@@ -108,23 +78,26 @@ class WeekTimetable extends StatefulWidget {
 }
 
 class WeekTimetableState extends State<WeekTimetable> {
-  static const double rowHeight = 54;
-  static const double rowGap = 3;
-  static const double _timeColWidth = 38;
-  static const double _headerHeight = 34;
+  static const double rowHeight = 56;
+  static const double rowGap = 4;
+  static const double _timeColWidth = 36;
+  static const double _headerHeight = 36;
   static const int _initialPage = 500;
 
   late final PageController _pageController;
   int _currentPage = _initialPage;
 
-  Map<int, (String, String)>? _periodMap;
-  DateTime? _termStart;
-
   @override
   void initState() {
     super.initState();
     _pageController = PageController(initialPage: _initialPage);
-    _loadSettings();
+    _scheduleHeaderUpdate();
+  }
+
+  @override
+  void didUpdateWidget(WeekTimetable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.termStart != widget.termStart) _scheduleHeaderUpdate();
   }
 
   @override
@@ -133,15 +106,10 @@ class WeekTimetableState extends State<WeekTimetable> {
     super.dispose();
   }
 
-  Future<void> _loadSettings() async {
-    final periodMap = await LocalSettingsStore.resolvePeriodMap();
-    final termStart = await LocalSettingsStore.loadTermStart();
-    if (!mounted) return;
-    setState(() {
-      _periodMap = periodMap;
-      _termStart = termStart;
+  void _scheduleHeaderUpdate() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _emitHeader();
     });
-    _emitHeader();
   }
 
   // ------------------------------------------------------------------ //
@@ -174,17 +142,26 @@ class WeekTimetableState extends State<WeekTimetable> {
     );
   }
 
-  /// 页码对应周的周次号（1..30），未配置学期起点或越界时返回 null
-  int? _weekNoOf(DateTime weekStart) {
-    final term = _termStart;
-    if (term == null) return null;
-    final termMonday = _mondayOf(term);
-    final diffDays = weekStart.difference(termMonday).inDays;
-    if (diffDays >= 0 && diffDays % 7 == 0) {
-      final weekNo = diffDays ~/ 7 + 1;
-      if (weekNo >= 1 && weekNo <= 30) return weekNo;
-    }
-    return null;
+  /// 导入后，如果当前页没有课程，跳到下一周有课的页面；学期结束则看最后一周。
+  void showWeekWithCourses() {
+    final termStart = widget.termStart;
+    if (termStart == null || !_pageController.hasClients) return;
+    final weeks = {
+      for (final course in widget.courses) ...course.weeksSpec.weeks,
+    }.toList()..sort();
+    if (weeks.isEmpty) return;
+    final shownWeek = _weekStartOf(_currentPage);
+    if (weeks.contains(weekNumberOf(shownWeek, termStart))) return;
+    final nextWeek = weeks.firstWhere(
+      (week) => !weekDate(termStart, week, DateTime.monday).isBefore(shownWeek),
+      orElse: () => weeks.last,
+    );
+    final monday = weekDate(termStart, nextWeek, DateTime.monday);
+    final base = _weekStartOf(_initialPage);
+    final days = DateTime.utc(monday.year, monday.month, monday.day)
+        .difference(DateTime.utc(base.year, base.month, base.day))
+        .inDays;
+    _pageController.jumpToPage(_initialPage + days ~/ 7);
   }
 
   /// 把当前页的周次 + 今天日期上报给外层（AppBar 左上角标题）。
@@ -195,7 +172,7 @@ class WeekTimetableState extends State<WeekTimetable> {
     final weekStart = _weekStartOf(_currentPage);
     final isThisWeek = _mondayOf(_today()) == weekStart;
     final today = _today();
-    final weekNo = _weekNoOf(weekStart);
+    final weekNo = weekNumberOf(weekStart, widget.termStart);
     final weekPart = weekNo != null
         ? '第 $weekNo 周${isThisWeek ? '' : '（非本周）'}'
         : (isThisWeek ? null : '非本周');
@@ -214,16 +191,14 @@ class WeekTimetableState extends State<WeekTimetable> {
 
   @override
   Widget build(BuildContext context) {
-    final periodMap = _periodMap;
-    if (periodMap == null) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 60),
-        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-      );
-    }
+    final periodMap = widget.periodMap;
+    final colorOf = widget.courseColor ?? assignCourseColors([
+      for (final course in widget.courses) course.title,
+      for (final schedule in widget.schedules) schedule.title,
+    ]);
     return Padding(
       // 左侧紧贴屏幕边缘，时间列不再留外边距
-      padding: const EdgeInsets.fromLTRB(0, 8, 10, 0),
+      padding: const EdgeInsets.fromLTRB(0, 8, 5, 0),
       child: SizedBox(
         height: _gridHeight(periodMap),
         child: PageView.builder(
@@ -235,7 +210,7 @@ class WeekTimetableState extends State<WeekTimetable> {
             _emitHeader();
           },
           itemBuilder: (context, page) =>
-              _buildWeekPage(context, _weekStartOf(page), periodMap),
+              _buildWeekPage(context, _weekStartOf(page), periodMap, colorOf),
         ),
       ),
     );
@@ -318,6 +293,7 @@ class WeekTimetableState extends State<WeekTimetable> {
     BuildContext context,
     DateTime weekStart,
     Map<int, (String, String)> periodMap,
+    Color Function(String) colorOf,
   ) {
     final weekEnd = weekStart.add(const Duration(days: 7));
     final weekItems = widget.schedules
@@ -326,7 +302,8 @@ class WeekTimetableState extends State<WeekTimetable> {
         .toList();
 
     // 课程实体：按所看周的周次筛选，虚拟展开成本周各天的上课实例
-    final weekNo = _weekNoOf(weekStart);
+    final termStart = widget.termStart;
+    final weekNo = weekNumberOf(weekStart, termStart);
     final weekCourses = weekNo == null
         ? const <Course>[]
         : widget.courses.where((c) => c.weeksSpec.weeks.contains(weekNo)).toList();
@@ -338,7 +315,7 @@ class WeekTimetableState extends State<WeekTimetable> {
       for (final course in weekCourses) {
         if (course.weekday != day + 1) continue;
         final occurrence =
-            courseOccurrenceOn(course, date, _termStart, periodMap);
+            courseOccurrenceOn(course, date, termStart, periodMap);
         if (occurrence != null) weekItems.add(occurrence);
       }
     }
@@ -389,8 +366,8 @@ class WeekTimetableState extends State<WeekTimetable> {
                     child: _DayColumn(
                       width: dayWidth,
                       items: placedDays[day],
+                      colorOf: colorOf,
                       rowCount: rowCount,
-                      isToday: weekStart.add(Duration(days: day)) == today,
                       date: weekStart.add(Duration(days: day)),
                       nowLineY: weekStart.add(Duration(days: day)) == today
                           ? _nowLineY(periodMap)
@@ -417,7 +394,7 @@ class WeekTimetableState extends State<WeekTimetable> {
                       onAddBlockTap: _confirmAddCell,
                       onShowAggregate: (items) {
                         _dismissAddCell();
-                        _showAggregateDialog(items);
+                        _showAggregateDialog(items, colorOf);
                       },
                     ),
                   ),
@@ -430,7 +407,10 @@ class WeekTimetableState extends State<WeekTimetable> {
     );
   }
 
-  Future<void> _showAggregateDialog(List<Schedule> items) async {
+  Future<void> _showAggregateDialog(
+    List<Schedule> items,
+    Color Function(String) colorOf,
+  ) async {
     final sorted = [...items]..sort((a, b) => a.startTime.compareTo(b.startTime));
     await showDialog<void>(
       context: context,
@@ -454,7 +434,7 @@ class WeekTimetableState extends State<WeekTimetable> {
                       width: 5,
                       height: 30,
                       decoration: BoxDecoration(
-                        color: courseBlockColor(item.title),
+                        color: colorOf(item.title),
                         borderRadius: BorderRadius.circular(3),
                       ),
                     ),
@@ -578,8 +558,8 @@ class _DayColumn extends StatelessWidget {
   const _DayColumn({
     required this.width,
     required this.items,
+    required this.colorOf,
     required this.rowCount,
-    required this.isToday,
     required this.date,
     required this.selectionMode,
     required this.selectedIds,
@@ -597,8 +577,8 @@ class _DayColumn extends StatelessWidget {
   /// 列宽（页内 LayoutBuilder 算好后传入）
   final double width;
   final List<PlacedCourse> items;
+  final Color Function(String) colorOf;
   final int rowCount;
-  final bool isToday;
   final DateTime date;
   final bool selectionMode;
   final Set<int> selectedIds;
@@ -653,18 +633,6 @@ class _DayColumn extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // 今天列：整列轻微高亮（空白格不单独着色，留白也是设计）
-          if (isToday)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: AppTheme.primary.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-            ),
           // 节次行底格：点击空白处在该格显示加号块
           for (var period = 1; period <= rowCount; period++)
             Positioned(
@@ -791,7 +759,7 @@ class _DayColumn extends StatelessWidget {
               onTap: () => _handleBlockTap(schedule),
               child: _CourseBlock(
                 schedule: schedule,
-                color: courseBlockColor(schedule.title),
+                color: colorOf(schedule.title),
                 selected: schedule.id > 0 && selectedIds.contains(schedule.id),
               ),
             ),
@@ -847,10 +815,10 @@ class _CourseBlock extends StatelessWidget {
   final Color color;
   final bool selected;
 
-  static const Color _textColor = Color(0xFF3A4152);
+  static const Color _textColor = Color(0xFF202631);
   static const double _checkIconHeight = 11;
   static const TextStyle _titleStyle = TextStyle(
-    fontSize: 10,
+    fontSize: 10.5,
     height: 1.2,
     fontWeight: FontWeight.w600,
     color: _textColor,
@@ -858,7 +826,7 @@ class _CourseBlock extends StatelessWidget {
   static const TextStyle _locationStyle = TextStyle(
     fontSize: 9,
     height: 1.2,
-    color: Color(0xFF606675),
+    color: Color(0xFF303744),
   );
   static const TextStyle _roomStyle = TextStyle(
     fontSize: 9,
@@ -912,107 +880,93 @@ class _CourseBlock extends StatelessWidget {
     return Container(
       clipBehavior: Clip.hardEdge,
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.13),
+        color: color,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: selected
-              ? color.withValues(alpha: 0.9)
-              : color.withValues(alpha: 0.32),
-          width: selected ? 1.5 : 1,
-        ),
+        border: selected ? Border.all(color: _textColor, width: 1.5) : null,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 左侧 3px 实色竖条
-          Container(width: 3, color: color.withValues(alpha: 0.85)),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1.5, vertical: 2.5),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = constraints.maxWidth;
-                  final height = constraints.maxHeight -
-                      (selected ? _checkIconHeight : 0);
-                  final title = _shortNames[schedule.title] ?? schedule.title;
-                  final room = parts?.room ?? '';
-                  final place = parts?.building ?? locationText;
-                  final titleHeights =
-                      _lineHeights(context, title, _titleStyle, width);
-                  final roomHeights =
-                      _lineHeights(context, room, _roomStyle, width);
-                  final placeHeights =
-                      _lineHeights(context, place, _locationStyle, width);
-                  // 先给课名和教室号留空间，再让楼名（或自由格式地点）使用余量。
-                  // 楼名允许换行，只要卡片实际放得下。
-                  final firstTitleHeight =
-                      titleHeights.length > 1 ? titleHeights[1] : 0.0;
-                  final roomBudget = roomHeights.length > 1 &&
-                          firstTitleHeight + roomHeights[1] <= height
-                      ? height - firstTitleHeight
-                      : height;
-                  final roomLines = _linesThatFit(roomHeights, roomBudget);
-                  final textHeight = height - roomHeights[roomLines];
-                  final reservedPlaceHeight =
-                      placeHeights.length > 1 ? placeHeights[1] : 0.0;
-                  final minTitleLines = _linesThatFit(
-                    titleHeights,
-                    textHeight - reservedPlaceHeight,
-                  ).clamp(0, 2);
-                  final reservedTitleHeight = minTitleLines > 0
-                      ? titleHeights[minTitleLines]
-                      : firstTitleHeight <= textHeight
-                          ? firstTitleHeight
-                          : 0.0;
-                  final placeLines = _linesThatFit(
-                    placeHeights,
-                    textHeight - reservedTitleHeight,
-                  );
-                  final titleLines = _linesThatFit(
-                    titleHeights,
-                    textHeight - placeHeights[placeLines],
-                  );
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final height = constraints.maxHeight -
+                (selected ? _checkIconHeight : 0);
+            final title = _shortNames[schedule.title] ?? schedule.title;
+            final room = parts?.room ?? '';
+            final place = parts?.building ?? locationText;
+            final titleHeights =
+                _lineHeights(context, title, _titleStyle, width);
+            final roomHeights =
+                _lineHeights(context, room, _roomStyle, width);
+            final placeHeights =
+                _lineHeights(context, place, _locationStyle, width);
+            // 先给课名和教室号留空间，再让楼名（或自由格式地点）使用余量。
+            // 楼名允许换行，只要卡片实际放得下。
+            final firstTitleHeight =
+                titleHeights.length > 1 ? titleHeights[1] : 0.0;
+            final roomBudget = roomHeights.length > 1 &&
+                    firstTitleHeight + roomHeights[1] <= height
+                ? height - firstTitleHeight
+                : height;
+            final roomLines = _linesThatFit(roomHeights, roomBudget);
+            final textHeight = height - roomHeights[roomLines];
+            final reservedPlaceHeight =
+                placeHeights.length > 1 ? placeHeights[1] : 0.0;
+            final minTitleLines = _linesThatFit(
+              titleHeights,
+              textHeight - reservedPlaceHeight,
+            ).clamp(0, 2);
+            final reservedTitleHeight = minTitleLines > 0
+                ? titleHeights[minTitleLines]
+                : firstTitleHeight <= textHeight
+                    ? firstTitleHeight
+                    : 0.0;
+            final placeLines = _linesThatFit(
+              placeHeights,
+              textHeight - reservedTitleHeight,
+            );
+            final titleLines = _linesThatFit(
+              titleHeights,
+              textHeight - placeHeights[placeLines],
+            );
 
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (selected)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 1),
-                          child: Icon(
-                            Icons.check_circle,
-                            size: 10,
-                            color: color.withValues(alpha: 0.9),
-                          ),
-                        ),
-                      if (titleLines > 0)
-                        Text(
-                          title,
-                          maxLines: titleLines,
-                          overflow: TextOverflow.ellipsis,
-                          style: _titleStyle,
-                        ),
-                      if (placeLines > 0)
-                        Text(
-                          place,
-                          maxLines: placeLines,
-                          overflow: TextOverflow.ellipsis,
-                          style: _locationStyle,
-                        ),
-                      if (roomLines > 0)
-                        Text(
-                          room,
-                          maxLines: roomLines,
-                          overflow: TextOverflow.ellipsis,
-                          style: _roomStyle,
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-        ],
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (selected)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 1),
+                    child: Icon(
+                      Icons.check_circle,
+                      size: 10,
+                      color: _textColor,
+                    ),
+                  ),
+                if (titleLines > 0)
+                  Text(
+                    title,
+                    maxLines: titleLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: _titleStyle,
+                  ),
+                if (placeLines > 0)
+                  Text(
+                    place,
+                    maxLines: placeLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: _locationStyle,
+                  ),
+                if (roomLines > 0)
+                  Text(
+                    room,
+                    maxLines: roomLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: _roomStyle,
+                  ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

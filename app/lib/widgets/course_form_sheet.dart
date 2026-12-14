@@ -130,6 +130,20 @@ class _CourseFormSheetState extends State<CourseFormSheet> {
     return '第$period节 ${entry.$1}-${entry.$2}';
   }
 
+  // 收起时只显示节次，展开菜单中仍可核对具体时间。
+  List<Widget> _selectedPeriodLabels(BuildContext context) => [
+    for (final period in _periodOptions)
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(
+          '第$period节',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13),
+        ),
+      ),
+  ];
+
   Future<void> _save() async {
     final title = _titleController.text.trim();
     if (title.isEmpty) {
@@ -299,6 +313,8 @@ class _CourseFormSheetState extends State<CourseFormSheet> {
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<int>(
+                      isExpanded: true,
+                      selectedItemBuilder: _selectedPeriodLabels,
                       initialValue: _periodOptions.contains(_startPeriod)
                           ? _startPeriod
                           : _periodOptions.firstOrNull,
@@ -306,7 +322,12 @@ class _CourseFormSheetState extends State<CourseFormSheet> {
                       items: _periodOptions
                           .map((period) => DropdownMenuItem(
                                 value: period,
-                                child: Text(_periodLabel(period), style: const TextStyle(fontSize: 13)),
+                                child: Text(
+                                  _periodLabel(period),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
                               ))
                           .toList(),
                       onChanged: (value) {
@@ -321,6 +342,8 @@ class _CourseFormSheetState extends State<CourseFormSheet> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: DropdownButtonFormField<int>(
+                      isExpanded: true,
+                      selectedItemBuilder: _selectedPeriodLabels,
                       initialValue: _periodOptions.contains(_endPeriod)
                           ? _endPeriod
                           : _periodOptions.firstOrNull,
@@ -328,7 +351,12 @@ class _CourseFormSheetState extends State<CourseFormSheet> {
                       items: _periodOptions
                           .map((period) => DropdownMenuItem(
                                 value: period,
-                                child: Text(_periodLabel(period), style: const TextStyle(fontSize: 13)),
+                                child: Text(
+                                  _periodLabel(period),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
                               ))
                           .toList(),
                       onChanged: (value) {
