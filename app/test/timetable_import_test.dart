@@ -1,5 +1,4 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -90,6 +89,11 @@ Future<void> _openPreview(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('课表').last);
   await tester.pumpAndSettle();
+  for (final tooltip in ['批量选择', '刷新', '导入课表', '导出 ICS']) {
+    final button = find.byTooltip(tooltip);
+    expect(tester.getSize(button), const Size(36, 40));
+    expect(button.hitTestable(), findsOneWidget);
+  }
   await tester.tap(find.byTooltip('导入课表'));
   await tester.pumpAndSettle();
   await tester.tap(find.text('点击选择课表 PDF'));
@@ -148,7 +152,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('高等数学'), findsOneWidget);
-    expect(find.textContaining('第 2 周（非本周）'), findsOneWidget);
+    expect(find.textContaining('第 2 周'), findsOneWidget);
+    expect(find.text('回到本周'), findsOneWidget);
     expect(
         (await LocalSettingsStore.loadTermStart())?.weekday, DateTime.monday);
     expect(await LocalSettingsStore.loadPeriodMap(), hasLength(10));
@@ -161,6 +166,10 @@ void main() {
     await tester.tap(find.text('课表').last);
     await tester.pumpAndSettle();
     expect(find.text('高等数学'), findsOneWidget);
+    await tester.tap(find.text('回到本周'));
+    await tester.pumpAndSettle();
+    expect(find.text('本周'), findsOneWidget);
+    expect(find.text('回到本周'), findsNothing);
   });
 
   testWidgets('已有学期和自定义节次时直接按原配置导入', (tester) async {

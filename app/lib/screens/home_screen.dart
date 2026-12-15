@@ -47,6 +47,7 @@ class _HomeScreenState extends State<HomeScreen> {
   // 课表页左上角标题（周次 + 今天日期），由 WeekTimetable 初始化/翻页时上报
   String _timetableWeekText = '';
   String _timetableDateText = '';
+  bool _isThisWeek = true;
 
   // 多选批量删除的状态放在这里：AppBar 的「已选 N 项 / 删除」和日历列表必须共用同一份，
   // 否则删除范围和界面上看到的勾选会不一致。只作用于真实日程（正 id）。
@@ -307,6 +308,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final actionStyle = _index == 1
+        ? IconButton.styleFrom(
+            fixedSize: const Size(36, 40),
+            padding: const EdgeInsets.all(6),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          )
+        : null;
     final courseColor = assignCourseColors([
       for (final course in _courses) course.title,
       for (final schedule in _schedules) schedule.title,
@@ -336,20 +344,48 @@ class _HomeScreenState extends State<HomeScreen> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          _timetableWeekText,
-                          style: const TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF111827),
-                            height: 1.15,
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _timetableWeekText,
+                                style: const TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF111827),
+                                  height: 1.15,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF0EDE7),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  _isThisWeek ? '本周' : '回到本周',
+                                  style: const TextStyle(
+                                    fontSize: 9.5,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w500,
+                                    color: Color(0xFF887F74),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         Text(
                           _timetableDateText,
                           style: const TextStyle(
                             fontSize: 9.5,
-                            color: AppTheme.textMuted,
+                            color: Color(0xFF90949B),
                             height: 1.3,
                           ),
                         ),
@@ -376,6 +412,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 // 月历、课表两个页签共用批量选择/刷新；课表页多选直接勾课程块
                 if (_index == 0 || _index == 1)
                   IconButton(
+                    style: actionStyle,
                     onPressed: _enterSelection,
                     icon: const Icon(Icons.checklist, size: 20),
                     tooltip: '批量选择',
@@ -383,6 +420,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 if (_index == 0 || _index == 1)
                   IconButton(
+                    style: actionStyle,
                     onPressed: _loading ? null : _load,
                     icon: const Icon(Icons.refresh, size: 20),
                     tooltip: '刷新',
@@ -390,6 +428,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 if (_index == 1)
                   IconButton(
+                    style: actionStyle,
                     onPressed: _loading
                         ? null
                         : () => _timetableKey.currentState?.openImportSheet(),
@@ -398,6 +437,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     visualDensity: VisualDensity.compact,
                   ),
                 IconButton(
+                  style: actionStyle,
                   onPressed: _exportIcs,
                   icon: const Icon(Icons.ios_share, size: 20),
                   tooltip: '导出 ICS',
@@ -449,6 +489,7 @@ class _HomeScreenState extends State<HomeScreen> {
               setState(() {
                 _timetableWeekText = info.weekText;
                 _timetableDateText = info.dateText;
+                _isThisWeek = info.isThisWeek;
               });
             },
           ),
@@ -465,59 +506,62 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       // WakeUp 式底栏：只有文字没有图标；选中项用细下划线标记而非整项变蓝
-      bottomNavigationBar: Container(
-        height: 46,
-        decoration: BoxDecoration(
-          color: AppTheme.background,
-          border: const Border(top: BorderSide(color: Color(0xFFE8E4DE))),
-        ),
-        child: Row(
-          children: [
-            for (var i = 0; i < _navLabels.length; i++)
-              Expanded(
-                child: InkWell(
-                  onTap: () {
-                    setState(() {
-                      _index = i;
-                      // 离开月历/课表时收起多选：这两个页签之外没有删除入口，
-                      // 停留在选择模式却没有删除按钮会让人困惑
-                      if (i > 1 && _selectionMode) {
-                        _selectionMode = false;
-                        _selectedIds = <int>{};
-                      }
-                    });
-                  },
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _navLabels[i],
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight:
-                              _index == i ? FontWeight.w600 : FontWeight.w400,
-                          color: _index == i
-                              ? const Color(0xFF1F2937)
-                              : AppTheme.textMuted,
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Container(
+          height: 46,
+          decoration: BoxDecoration(
+            color: AppTheme.background,
+            border: const Border(top: BorderSide(color: Color(0xFFE8E4DE))),
+          ),
+          child: Row(
+            children: [
+              for (var i = 0; i < _navLabels.length; i++)
+                Expanded(
+                  child: InkWell(
+                    onTap: () {
+                      setState(() {
+                        _index = i;
+                        // 离开月历/课表时收起多选：这两个页签之外没有删除入口，
+                        // 停留在选择模式却没有删除按钮会让人困惑
+                        if (i > 1 && _selectionMode) {
+                          _selectionMode = false;
+                          _selectedIds = <int>{};
+                        }
+                      });
+                    },
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _navLabels[i],
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight:
+                                _index == i ? FontWeight.w600 : FontWeight.w400,
+                            color: _index == i
+                                ? const Color(0xFF1F2937)
+                                : AppTheme.textMuted,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 3),
-                      Container(
-                        width: 14,
-                        height: 2.5,
-                        decoration: BoxDecoration(
-                          color: _index == i
-                              ? AppTheme.primary
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(2),
+                        const SizedBox(height: 3),
+                        Container(
+                          width: 13,
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: _index == i
+                                ? const Color(0xFF526778)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

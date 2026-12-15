@@ -13,7 +13,13 @@ import '../utils/formatters.dart';
 
 /// 课表左上角标题信息：周次文本（如「第 14 周 周六」）+ 日期文本（固定今天）。
 class WeekHeaderInfo {
-  const WeekHeaderInfo({required this.weekText, required this.dateText});
+  const WeekHeaderInfo({
+    required this.weekText,
+    required this.dateText,
+    required this.isThisWeek,
+  });
+
+  final bool isThisWeek;
 
   final String weekText;
   final String dateText;
@@ -187,7 +193,7 @@ class WeekTimetableState extends State<WeekTimetable> {
   }
 
   /// 把当前页的周次 + 今天日期上报给外层（AppBar 左上角标题）。
-  /// 日期固定显示今天；周次跟随所看周，非本周时追加「（非本周）」。
+  /// 日期固定显示今天，周次与回到本周的入口随翻页更新。
   void _emitHeader() {
     final onHeaderChanged = widget.onHeaderChanged;
     if (onHeaderChanged == null) return;
@@ -195,12 +201,10 @@ class WeekTimetableState extends State<WeekTimetable> {
     final isThisWeek = _mondayOf(_today()) == weekStart;
     final today = _today();
     final weekNo = weekNumberOf(weekStart, widget.termStart);
-    final weekPart = weekNo != null
-        ? '第 $weekNo 周${isThisWeek ? '' : '（非本周）'}'
-        : (isThisWeek ? null : '非本周');
     onHeaderChanged(WeekHeaderInfo(
+      isThisWeek: isThisWeek,
       weekText: [
-        if (weekPart != null) weekPart,
+        if (weekNo != null) '第 $weekNo 周',
         Formatters.weekday(today),
       ].join(' '),
       dateText: '${today.year}/${today.month}/${today.day}',
@@ -231,8 +235,22 @@ class WeekTimetableState extends State<WeekTimetable> {
             setState(() => _currentPage = page);
             _emitHeader();
           },
-          itemBuilder: (context, page) =>
-              _buildWeekPage(context, _weekStartOf(page), periodMap, colorOf),
+          itemBuilder: (context, page) {
+            final grid = _buildWeekPage(
+              context, _weekStartOf(page), periodMap, colorOf,
+            );
+            if (MediaQuery.disableAnimationsOf(context)) return grid;
+            // PageView 负责横向位移，淡入跟随拖动进度，避免重建课表。
+            return AnimatedBuilder(
+              animation: _pageController,
+              child: grid,
+              builder: (context, child) {
+                final position = _pageController.page ?? _currentPage.toDouble();
+                final distance = (position - page).abs().clamp(0.0, 1.0);
+                return Opacity(opacity: 1 - 0.24 * distance, child: child);
+              },
+            );
+          },
         ),
       ),
     );
@@ -371,6 +389,7 @@ class WeekTimetableState extends State<WeekTimetable> {
                       colorOf: colorOf,
                       rowCount: rowCount,
                       date: weekStart.add(Duration(days: day)),
+                      now: _now,
                       nowLineY: weekStart.add(Duration(days: day)) == today
                           ? _nowLineY(periodMap, rowCount)
                           : null,
@@ -416,9 +435,19 @@ class WeekTimetableState extends State<WeekTimetable> {
                   child: const DecoratedBox(
                     key: ValueKey('timetable-today-column'),
                     decoration: BoxDecoration(
-                      color: Color(0xFFE5EDF5),
+                      color: Color(0x0A607C9C),
                       borderRadius: BorderRadius.all(Radius.circular(12)),
                     ),
+                  ),
+                ),
+              for (var row = 2; row < rowCount; row += 2)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: _headerHeight + row * (rowHeight + rowGap) - rowGap / 2,
+                  child: const ColoredBox(
+                    color: Color(0x14000000),
+                    child: SizedBox(height: 0.6),
                   ),
                 ),
               grid,
@@ -541,10 +570,10 @@ class _TimeLabels extends StatelessWidget {
                   Text(
                     '$period',
                     style: const TextStyle(
-                      fontSize: 10.5,
+                      fontSize: 9.5,
                       height: 1.1,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textMuted,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF8D9096),
                     ),
                   ),
                   if (periodMap.containsKey(period)) ...[
@@ -553,7 +582,7 @@ class _TimeLabels extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 7.5,
                         height: 1.15,
-                        color: Color(0xFFC4C9D6),
+                        color: Color(0xFFA3A5AC),
                       ),
                     ),
                     // WakeUp 式：每节同时标注结束时刻
@@ -562,7 +591,7 @@ class _TimeLabels extends StatelessWidget {
                       style: const TextStyle(
                         fontSize: 7.5,
                         height: 1.15,
-                        color: Color(0xFFC4C9D6),
+                        color: Color(0xFFA3A5AC),
                       ),
                     ),
                   ],
@@ -573,6 +602,31 @@ class _TimeLabels extends StatelessWidget {
       ],
     );
   }
+}
+
+class _AddSlotPainter extends CustomPainter {
+  const _AddSlotPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.shortestSide <= 4) return;
+    final rect = (Offset.zero & size).deflate(2);
+    final outline = Path()
+      ..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(11)));
+    final paint = Paint()
+      ..color = const Color(0xFFB4B8BC)
+      ..strokeWidth = 1
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final metric = outline.computeMetrics().first;
+    final step = metric.length / (metric.length / 7).ceil();
+    for (double start = 0; start < metric.length; start += step) {
+      canvas.drawPath(metric.extractPath(start, start + step * 0.52), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_AddSlotPainter oldDelegate) => false;
 }
 
 /// 一天的列：节次行底格（点击出加号块）+ 课程块（重叠时切列，≥3 门折叠）。
@@ -593,6 +647,7 @@ class _DayColumn extends StatelessWidget {
     required this.onAddBlockTap,
     this.activeAddPeriod,
     this.onEditCourse,
+    required this.now,
     this.nowLineY,
   });
 
@@ -616,6 +671,7 @@ class _DayColumn extends StatelessWidget {
 
   /// 「现在」时间线的 y 坐标（仅今天列、且当前时间落在节次范围内）
   final double? nowLineY;
+  final DateTime now;
 
   /// 点击空白节次格子：在该格显示加号块
   final void Function(DateTime day, int period) onEmptyCellActivate;
@@ -674,13 +730,16 @@ class _DayColumn extends StatelessWidget {
                         }
                       },
                 child: activeAddPeriod == period
-                    ? const DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Color(0xFF92AAC6),
-                          borderRadius: BorderRadius.all(Radius.circular(12)),
-                        ),
+                    ? const CustomPaint(
+                        key: ValueKey('timetable-add-slot'),
+                        painter: _AddSlotPainter(),
                         child: Center(
-                          child: Icon(Icons.add, size: 26, color: Colors.white),
+                          child: Icon(
+                            Icons.add,
+                            size: 22,
+                            color: Color(0xFF9CA2A6),
+                            semanticLabel: '添加课程或日程',
+                          ),
                         ),
                       )
                     : const SizedBox.expand(),
@@ -700,7 +759,7 @@ class _DayColumn extends StatelessWidget {
                     Container(
                       key: const ValueKey('timetable-now-line'),
                       height: 1.6,
-                      color: const Color(0xFFE5484D),
+                      color: const Color(0xFFE27366),
                     ),
                     Positioned(
                       left: -1,
@@ -710,7 +769,7 @@ class _DayColumn extends StatelessWidget {
                         height: 5,
                         decoration: const BoxDecoration(
                           shape: BoxShape.circle,
-                          color: Color(0xFFE5484D),
+                          color: Color(0xFFE27366),
                         ),
                       ),
                     ),
@@ -759,18 +818,24 @@ class _DayColumn extends StatelessWidget {
         for (var i = 0; i < cluster.length; i++) {
           final course = cluster[i];
           final schedule = course.schedule;
+          final today = !selectionMode && DateUtils.isSameDay(date, now);
+          final ended = today && !now.isBefore(schedule.endTime);
+          final ongoing = today && !ended && !now.isBefore(schedule.startTime);
           blocks.add(_positioned(
             top: _topOf(course.startPeriod),
             height: _heightOf(course.span),
             leftFraction: fraction * i,
             widthFraction: fraction,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
+            child: _PressableCourse(
               onTap: () => _handleBlockTap(schedule),
-              child: _CourseBlock(
-                schedule: schedule,
-                color: colorOf(schedule.title),
-                selected: schedule.id > 0 && selectedIds.contains(schedule.id),
+              child: Opacity(
+                opacity: ended ? 0.6 : 1,
+                child: _CourseBlock(
+                  schedule: schedule,
+                  color: colorOf(schedule.title),
+                  ongoing: ongoing,
+                  selected: schedule.id > 0 && selectedIds.contains(schedule.id),
+                ),
               ),
             ),
           ));
@@ -790,8 +855,7 @@ class _DayColumn extends StatelessWidget {
     return seen.join(' / ');
   }
 
-  /// 块定位：左右各留 0.5 边距，簇内按 [leftFraction]/[widthFraction] 切分列宽；
-  /// 每块左右各让 0.75px（相邻卡片间隙 1.5px），让卡片尽量填满当天列。
+  /// 相邻日期留 6px，窄屏留 5px，重叠课程之间仅留 2px。
   Widget _positioned({
     required double top,
     required double height,
@@ -799,15 +863,50 @@ class _DayColumn extends StatelessWidget {
     double widthFraction = 1,
     required Widget child,
   }) {
-    final inner = width - 1;
+    final margin = width < 42 ? 1.5 : 2.0;
+    final inner = width - 2 * margin;
     return Positioned(
       top: top,
       height: height,
-      left: 0.5 + leftFraction * inner,
+      left: margin + leftFraction * inner,
       width: widthFraction * inner,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 0.75),
+        padding: const EdgeInsets.symmetric(horizontal: 1),
         child: child,
+      ),
+    );
+  }
+}
+
+const _courseRadius = BorderRadius.all(Radius.circular(12));
+
+class _PressableCourse extends StatefulWidget {
+  const _PressableCourse({required this.onTap, required this.child});
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_PressableCourse> createState() => _PressableCourseState();
+}
+
+class _PressableCourseState extends State<_PressableCourse> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return InkWell(
+      borderRadius: _courseRadius,
+      onTap: widget.onTap,
+      onHighlightChanged: (pressed) {
+        if (mounted) setState(() => _pressed = pressed);
+      },
+      child: AnimatedScale(
+        scale: _pressed && !reducedMotion ? 0.98 : 1,
+        duration: const Duration(milliseconds: 95),
+        curve: Curves.easeOut,
+        child: widget.child,
       ),
     );
   }
@@ -816,19 +915,21 @@ class _DayColumn extends StatelessWidget {
 /// 课程块按可用高度排版。地点分为楼名和教室号，窄列也可以换行。
 class _CourseBlock extends StatelessWidget {
   const _CourseBlock({
+    required this.ongoing,
     required this.schedule,
     required this.color,
     required this.selected,
   });
 
   final Schedule schedule;
+  final bool ongoing;
   final Color color;
   final bool selected;
 
   static const Color _textColor = Color(0xFF202631);
   static const double _checkIconHeight = 11;
   static const TextStyle _titleStyle = TextStyle(
-    fontSize: 10.5,
+    fontSize: 10,
     height: 1.2,
     fontWeight: FontWeight.w600,
     color: _textColor,
@@ -836,13 +937,7 @@ class _CourseBlock extends StatelessWidget {
   static const TextStyle _locationStyle = TextStyle(
     fontSize: 9,
     height: 1.2,
-    color: Color(0xFF303744),
-  );
-  static const TextStyle _roomStyle = TextStyle(
-    fontSize: 9,
-    height: 1.2,
-    fontWeight: FontWeight.w600,
-    color: _textColor,
+    fontWeight: FontWeight.w400,
   );
 
   // 仅在卡片上用约定俗成的短名，课程详情保留原名。
@@ -854,6 +949,8 @@ class _CourseBlock extends StatelessWidget {
     '思想道德与法治': '思修',
     '中国近现代史纲要': '近代史',
   };
+
+  static final _suffix = RegExp(r'\s*[(（][^()（）]+[)）]$');
 
   /// 把「文渊楼 C 座 129」拆成楼名「文渊楼」+ 房间号「C129」。
   /// 解析不出房间号时返回 null，退回整串显示。
@@ -887,96 +984,143 @@ class _CourseBlock extends StatelessWidget {
     final location = schedule.location?.trim() ?? '';
     final locationText = location.isEmpty ? '地点待确认' : location;
     final parts = _splitLocation(location);
+    final tone = HSLColor.fromColor(color);
+    final accent = courseAccentColor(color, ongoing: ongoing);
+    final locationStyle = _locationStyle.copyWith(
+      color: tone.withSaturation(0.26).withLightness(0.14).toColor()
+          .withValues(alpha: 0.70),
+    );
     return Container(
       clipBehavior: Clip.hardEdge,
       decoration: BoxDecoration(
         color: color,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: _courseRadius,
         border: selected ? Border.all(color: _textColor, width: 1.5) : null,
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.maxWidth;
-            final height = constraints.maxHeight -
-                (selected ? _checkIconHeight : 0);
-            final title = _shortNames[schedule.title] ?? schedule.title;
-            final room = parts?.room ?? '';
-            final place = parts?.building ?? locationText;
-            final titleHeights =
-                _lineHeights(context, title, _titleStyle, width);
-            final roomHeights =
-                _lineHeights(context, room, _roomStyle, width);
-            final placeHeights =
-                _lineHeights(context, place, _locationStyle, width);
-            // 先给课名和教室号留空间，再让楼名（或自由格式地点）使用余量。
-            // 楼名允许换行，只要卡片实际放得下。
-            final firstTitleHeight =
-                titleHeights.length > 1 ? titleHeights[1] : 0.0;
-            final roomBudget = roomHeights.length > 1 &&
-                    firstTitleHeight + roomHeights[1] <= height
-                ? height - firstTitleHeight
-                : height;
-            final roomLines = _linesThatFit(roomHeights, roomBudget);
-            final textHeight = height - roomHeights[roomLines];
-            final reservedPlaceHeight =
-                placeHeights.length > 1 ? placeHeights[1] : 0.0;
-            final minTitleLines = _linesThatFit(
-              titleHeights,
-              textHeight - reservedPlaceHeight,
-            ).clamp(0, 2);
-            final reservedTitleHeight = minTitleLines > 0
-                ? titleHeights[minTitleLines]
-                : firstTitleHeight <= textHeight
-                    ? firstTitleHeight
-                    : 0.0;
-            final placeLines = _linesThatFit(
-              placeHeights,
-              textHeight - reservedTitleHeight,
-            );
-            final titleLines = _linesThatFit(
-              titleHeights,
-              textHeight - placeHeights[placeLines],
-            );
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (ongoing)
+            Positioned(
+              left: 1,
+              top: 6,
+              child: Semantics(
+                label: '进行中',
+                child: DecoratedBox(
+                  key: const ValueKey('course-ongoing-dot'),
+                  decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+                  child: const SizedBox.square(dimension: 5),
+                ),
+              ),
+            ),
+          Positioned(
+            top: ongoing ? 13 : 6,
+            bottom: 6,
+            left: 2,
+            width: 3,
+            child: DecoratedBox(
+              key: const ValueKey('course-accent'),
+              decoration: BoxDecoration(
+                color: accent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = constraints.maxWidth < 45;
+              final inset = compact
+                  ? const EdgeInsets.fromLTRB(6, 4, 1, 4)
+                  : const EdgeInsets.fromLTRB(7, 5, 3, 5);
+              final width = constraints.maxWidth - inset.horizontal;
+              const gap = 2.0;
+              final height = constraints.maxHeight - inset.vertical - gap -
+                  (selected ? _checkIconHeight : 0);
+              final title = _shortNames[schedule.title] ?? schedule.title;
+              final room = parts?.room ?? '';
+              final place = parts?.building ?? locationText;
+              final titleHeights =
+                  _lineHeights(context, title, _titleStyle, width);
+              final roomHeights =
+                  _lineHeights(context, room, locationStyle, width);
+              final placeHeights =
+                  _lineHeights(context, place, locationStyle, width);
+              // 先给课名和教室号留空间，再让楼名（或自由格式地点）使用余量。
+              // 楼名允许换行，只要卡片实际放得下。
+              final firstTitleHeight =
+                  titleHeights.length > 1 ? titleHeights[1] : 0.0;
+              final roomBudget = roomHeights.length > 1 &&
+                      firstTitleHeight + roomHeights[1] <= height
+                  ? height - firstTitleHeight
+                  : height;
+              final roomLines = _linesThatFit(roomHeights, roomBudget);
+              final textHeight = height - roomHeights[roomLines];
+              final reservedPlaceHeight =
+                  placeHeights.length > 1 ? placeHeights[1] : 0.0;
+              final minTitleLines = _linesThatFit(
+                titleHeights,
+                textHeight - reservedPlaceHeight,
+              ).clamp(0, 2);
+              final reservedTitleHeight = minTitleLines > 0
+                  ? titleHeights[minTitleLines]
+                  : firstTitleHeight <= textHeight
+                      ? firstTitleHeight
+                      : 0.0;
+              final placeLines = _linesThatFit(
+                placeHeights,
+                textHeight - reservedTitleHeight,
+              );
+              final titleLines = _linesThatFit(
+                titleHeights,
+                textHeight - placeHeights[placeLines],
+              ).clamp(0, 3);
 
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (selected)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 1),
-                    child: Icon(
-                      Icons.check_circle,
-                      size: 10,
-                      color: _textColor,
+              // 只在显示不全时去掉末尾括注，完整名称仍用于详情和配色。
+              final shortTitle = titleHeights.length - 1 > titleLines
+                  ? title.replaceFirst(_suffix, '').trim()
+                  : title;
+              final content = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (selected)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 1),
+                      child: Icon(
+                        Icons.check_circle,
+                        size: 10,
+                        color: _textColor,
+                      ),
                     ),
-                  ),
-                if (titleLines > 0)
-                  Text(
-                    title,
-                    maxLines: titleLines,
-                    overflow: TextOverflow.ellipsis,
-                    style: _titleStyle,
-                  ),
-                if (placeLines > 0)
-                  Text(
-                    place,
-                    maxLines: placeLines,
-                    overflow: TextOverflow.ellipsis,
-                    style: _locationStyle,
-                  ),
-                if (roomLines > 0)
-                  Text(
-                    room,
-                    maxLines: roomLines,
-                    overflow: TextOverflow.ellipsis,
-                    style: _roomStyle,
-                  ),
-              ],
-            );
-          },
-        ),
+                  if (titleLines > 0)
+                    Text(
+                      shortTitle.isEmpty ? title : shortTitle,
+                      semanticsLabel: schedule.title,
+                      maxLines: titleLines,
+                      overflow: TextOverflow.ellipsis,
+                      style: _titleStyle,
+                    ),
+                  if (titleLines > 0 && (placeLines > 0 || roomLines > 0))
+                    const SizedBox(height: gap),
+                  if (placeLines > 0)
+                    Text(
+                      place,
+                      maxLines: placeLines,
+                      overflow: TextOverflow.ellipsis,
+                      style: locationStyle,
+                    ),
+                  if (roomLines > 0)
+                    Text(
+                      room,
+                      maxLines: roomLines,
+                      overflow: TextOverflow.ellipsis,
+                      style: locationStyle,
+                    ),
+                ],
+              );
+              return Padding(padding: inset, child: content);
+            },
+          ),
+        ],
       ),
     );
   }
@@ -1141,7 +1285,7 @@ class _HeaderCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final isToday = date == today;
     // WakeUp 式极简表头：星期精简为一个汉字（一/二/…/日），日期只留日号；
-    // 今天用浅雾蓝圆底和深色日期标记
+    // 今天用深灰蓝圆底和白色日期标记
     const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1152,25 +1296,25 @@ class _HeaderCell extends StatelessWidget {
           style: TextStyle(
             fontSize: 12,
             fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
-            color: isToday ? const Color(0xFF526F90) : AppTheme.textMuted,
+            color: isToday ? const Color(0xFF485966) : AppTheme.textMuted,
           ),
         ),
         if (isToday)
           Container(
-            width: 17,
-            height: 17,
+            width: 16,
+            height: 16,
             alignment: Alignment.center,
             decoration: const BoxDecoration(
               shape: BoxShape.circle,
-              color: Color(0xFFB5CCE3),
+              color: Color(0xFF546675),
             ),
             child: Text(
               '${date.day}',
               style: const TextStyle(
                 fontSize: 9,
                 height: 1,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF314D6B),
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
               ),
             ),
           )

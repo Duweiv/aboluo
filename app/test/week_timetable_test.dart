@@ -63,7 +63,7 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  testWidgets('空节次首次点击整格填色，换格后再点边缘打开添加菜单', (tester) async {
+  testWidgets('空节次首次点击显示虚线加号，换格后再点边缘打开添加菜单', (tester) async {
     final periods = await LocalSettingsStore.resolvePeriodMap();
     await tester.pumpWidget(
       MaterialApp(
@@ -90,11 +90,10 @@ void main() {
     await tester.pumpAndSettle();
 
     final plus = find.byIcon(Icons.add);
-    expect(tester.widget<Icon>(plus).color, Colors.white);
+    expect(tester.widget<Icon>(plus).color, const Color(0xFF9CA2A6));
     expect(find.text('新建课程'), findsNothing);
-    final fill = find.ancestor(of: plus, matching: find.byType(DecoratedBox)).first;
-    final box = tester.widget<DecoratedBox>(fill).decoration as BoxDecoration;
-    expect(box.color?.a, 1.0);
+    final fill = find.byKey(const ValueKey('timetable-add-slot'));
+    expect(tester.widget<CustomPaint>(fill).painter, isNotNull);
     expect(tester.getSize(fill).height, WeekTimetableState.rowHeight);
     expect(tester.getSize(fill).width, closeTo(tuesday - monday, 0.01));
     expect(tester.getCenter(plus), tester.getCenter(fill));
@@ -142,6 +141,66 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('第10节 20:00-20:50').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('今天的课程按起止时间显示圆点和淡化，课名统一字号且色条内缩', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final start = DateTime(2026, 12, 14, 8, 20);
+    var now = start.subtract(const Duration(minutes: 1));
+    const title = '计算机组成原理';
+    final periods = await LocalSettingsStore.resolvePeriodMap();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WeekTimetable(
+            schedules: [
+              course(
+                title: title,
+                start: start,
+                end: start.add(const Duration(minutes: 95)),
+                location: '文渊楼 C 座 129',
+              ),
+            ],
+            termStart: start,
+            periodMap: periods,
+            onEdit: (_) {},
+            now: () => now,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final label = find.text(title);
+    expect(tester.widget<Text>(label).maxLines, lessThanOrEqualTo(3));
+    expect(tester.widget<Text>(label).style?.fontSize, 10);
+    final building = tester.widget<Text>(find.text('文渊楼'));
+    final room = tester.widget<Text>(find.text('C129'));
+    expect(room.style, building.style);
+    expect(room.style?.fontWeight, FontWeight.w400);
+    expect(room.style?.color?.a, closeTo(0.7, 0.01));
+    expect(tester.getTopLeft(find.text('文渊楼')).dy -
+        tester.getBottomLeft(label).dy, closeTo(2, 0.01));
+
+    final stripe = find.byKey(const ValueKey('course-accent'));
+    expect(tester.getSize(stripe).width, 3);
+    expect(tester.getSize(stripe).height,
+        WeekTimetableState.rowHeight * 2 + WeekTimetableState.rowGap - 12);
+    final card = find.ancestor(of: label, matching: find.byType(Container)).first;
+    for (final minute in [-1, 0, 95]) {
+      now = start.add(Duration(minutes: minute));
+      await tester.pump(const Duration(minutes: 1));
+      final box = tester.widget<Container>(card).decoration as BoxDecoration;
+      expect(box.color, courseBlockColor(title));
+      expect(box.borderRadius, BorderRadius.circular(12));
+      final fade = find.ancestor(of: label, matching: find.byType(Opacity)).first;
+      expect(tester.widget<Opacity>(fade).opacity, minute == 95 ? 0.6 : 1.0);
+      final dot = find.byKey(const ValueKey('course-ongoing-dot'));
+      expect(dot, minute == 0 ? findsOneWidget : findsNothing);
+      final bar = tester.widget<DecoratedBox>(stripe).decoration as BoxDecoration;
+      expect(bar.color, courseAccentColor(box.color!, ongoing: minute == 0));
+    }
   });
 
   testWidgets('今天的时间线跨分钟移动并在课前课后保留', (tester) async {
@@ -206,6 +265,23 @@ void main() {
     expect(find.text('08:20'), findsOneWidget);
   });
 
+  testWidgets('课名放不下才隐藏末尾括注，保留短课名的级别', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final start = mondayOfThisWeek().add(const Duration(hours: 8, minutes: 20));
+    await pumpTimetable(tester, [
+      for (var i = 0; i < 2; i++)
+        course(
+          id: i + 1,
+          title: i == 0 ? '综合学术英语(新理工)' : '手球（三）',
+          start: start.add(Duration(days: i)),
+          end: start.add(Duration(days: i, minutes: 95)),
+        ),
+    ]);
+    expect(find.text('综合学术英语'), findsOneWidget);
+    expect(find.text('手球（三）'), findsOneWidget);
+  });
+
   testWidgets('窄屏课程块完整显示楼名、教室号和可换行的地点', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 600));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -235,8 +311,13 @@ void main() {
       ),
     ]);
 
+    // 窄屏长课名最多三行，保留完整地点信息。
+    final java = tester.widget<Text>(find.text('Java 程序设计'));
+    final shortTitle = tester.widget<Text>(find.text('毛概'));
+    expect(java.style?.fontSize, shortTitle.style?.fontSize);
+    expect(java.maxLines, 3);
+    expect(java.overflow, TextOverflow.ellipsis);
     for (final label in [
-      'Java 程序设计',
       '文渊楼',
       'C129',
       '长清湖校区手球场',
@@ -428,7 +509,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('操作系统'));
+    final label = find.text('操作系统');
+    final feedback = find.ancestor(of: label, matching: find.byType(AnimatedScale));
+    final gesture = await tester.startGesture(tester.getCenter(label));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(tester.widget<AnimatedScale>(feedback).scale, 0.98);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(tester.widget<AnimatedScale>(feedback).scale, 1);
     expect(edited, 1);
   });
 }
