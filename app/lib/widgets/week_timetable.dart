@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/course.dart';
@@ -34,6 +36,7 @@ class WeekTimetable extends StatefulWidget {
     required this.termStart,
     required this.periodMap,
     this.courseColor,
+    this.now = DateTime.now,
     this.courses = const <Course>[],
     this.selectionMode = false,
     this.selectedIds = const <int>{},
@@ -47,6 +50,7 @@ class WeekTimetable extends StatefulWidget {
   final DateTime? termStart;
   final Map<int, (String, String)> periodMap;
   final Color Function(String)? courseColor;
+  final DateTime Function() now;
 
   /// 课程实体（按所看周的周次筛选后渲染）
   final List<Course> courses;
@@ -85,12 +89,18 @@ class WeekTimetableState extends State<WeekTimetable> {
   static const int _initialPage = 500;
 
   late final PageController _pageController;
+  late final AppLifecycleListener _lifecycleListener;
+  late DateTime _now;
+  Timer? _clockTimer;
   int _currentPage = _initialPage;
 
   @override
   void initState() {
     super.initState();
     _pageController = PageController(initialPage: _initialPage);
+    _now = widget.now();
+    _lifecycleListener = AppLifecycleListener(onResume: _refreshClock);
+    _scheduleClockTick();
     _scheduleHeaderUpdate();
   }
 
@@ -102,8 +112,23 @@ class WeekTimetableState extends State<WeekTimetable> {
 
   @override
   void dispose() {
+    _clockTimer?.cancel();
+    _lifecycleListener.dispose();
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _scheduleClockTick() {
+    _clockTimer?.cancel();
+    final remaining = 60000 - _now.second * 1000 - _now.millisecond;
+    _clockTimer = Timer(Duration(milliseconds: remaining), _refreshClock);
+  }
+
+  void _refreshClock() {
+    final previousDay = _today();
+    setState(() => _now = widget.now());
+    _scheduleClockTick();
+    if (previousDay != _today()) _scheduleHeaderUpdate();
   }
 
   void _scheduleHeaderUpdate() {
@@ -121,10 +146,7 @@ class WeekTimetableState extends State<WeekTimetable> {
     return date.subtract(Duration(days: date.weekday - 1));
   }
 
-  static DateTime _today() {
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day);
-  }
+  DateTime _today() => DateUtils.dateOnly(_now);
 
   /// 页码对应的周一：初始页 = 本周所在周。
   DateTime _weekStartOf(int page) {
@@ -243,50 +265,31 @@ class WeekTimetableState extends State<WeekTimetable> {
     setState(() {});
   }
 
-  /// 「现在」时间在网格里的 y 坐标；不在节次时间范围内返回 null。
-  double? _nowLineY(Map<int, (String, String)> periodMap) {
-    if (periodMap.isEmpty) return null;
-    final now = DateTime.now();
-    final minutes = now.hour * 60 + now.minute;
-    final entries = periodMap.entries.toList()
-      ..sort((a, b) {
-        int startOf((String, String) entry) {
-          final parts = entry.$1.split(':');
-          return int.parse(parts[0]) * 60 + int.parse(parts[1]);
-        }
-
-        return startOf(a.value).compareTo(startOf(b.value));
-      });
-
-    int startOf((String, String) entry) {
-      final parts = entry.$1.split(':');
-      return int.parse(parts[0]) * 60 + int.parse(parts[1]);
-    }
-
-    int endOf((String, String) entry) {
-      final parts = entry.$2.split(':');
-      return int.parse(parts[0]) * 60 + int.parse(parts[1]);
-    }
-
-    final firstStart = startOf(entries.first.value);
-    final lastEnd = endOf(entries.last.value);
-    if (minutes < firstStart || minutes >= lastEnd) return null;
-
-    for (final entry in entries) {
-      final startM = startOf(entry.value);
-      final endM = endOf(entry.value);
-      final rowTop = (entry.key - 1) *
-          (WeekTimetableState.rowHeight + WeekTimetableState.rowGap);
-      if (minutes < startM) {
-        // 课间：贴在下一节的上边界
-        return rowTop;
-      }
-      if (minutes < endM) {
-        return rowTop +
-            (minutes - startM) / (endM - startM) * WeekTimetableState.rowHeight;
+  /// 课间贴在下一节上沿。上课前和放学后分别贴在首节上沿和末节下沿。
+  double? _nowLineY(Map<int, (String, String)> periodMap, int rowCount) {
+    final periods = <({int number, int start, int end})>[];
+    for (final entry in periodMap.entries) {
+      final start = clockToMinutes(entry.value.$1);
+      final end = clockToMinutes(entry.value.$2);
+      if (entry.key >= 1 && entry.key <= rowCount &&
+          start != null && end != null && start < end) {
+        periods.add((number: entry.key, start: start, end: end));
       }
     }
-    return null;
+    if (periods.isEmpty) return null;
+    periods.sort((a, b) => a.start.compareTo(b.start));
+
+    final minutes = _now.hour * 60 + _now.minute;
+    for (final period in periods) {
+      final top = (period.number - 1) * (rowHeight + rowGap);
+      if (minutes < period.start) return top;
+      if (minutes < period.end) {
+        return top + (minutes - period.start) /
+            (period.end - period.start) * rowHeight;
+      }
+    }
+    final last = periods.reduce((a, b) => a.end >= b.end ? a : b);
+    return (last.number - 1) * (rowHeight + rowGap) + rowHeight;
   }
 
   Widget _buildWeekPage(
@@ -370,7 +373,7 @@ class WeekTimetableState extends State<WeekTimetable> {
                       rowCount: rowCount,
                       date: weekStart.add(Duration(days: day)),
                       nowLineY: weekStart.add(Duration(days: day)) == today
-                          ? _nowLineY(periodMap)
+                          ? _nowLineY(periodMap, rowCount)
                           : null,
                       selectionMode: widget.selectionMode,
                       selectedIds: widget.selectedIds,
@@ -681,7 +684,7 @@ class _DayColumn extends StatelessWidget {
           // 当前时间线：细红线 + 左缘圆点（WakeUp/日历应用常见）
           if (nowLineY != null)
             Positioned(
-              top: nowLineY! - 0.8,
+              top: (nowLineY! - 0.8).clamp(0.0, columnHeight - 1.6),
               left: 0,
               right: 0,
               child: IgnorePointer(
@@ -689,6 +692,7 @@ class _DayColumn extends StatelessWidget {
                   clipBehavior: Clip.none,
                   children: [
                     Container(
+                      key: const ValueKey('timetable-now-line'),
                       height: 1.6,
                       color: const Color(0xFFE5484D),
                     ),

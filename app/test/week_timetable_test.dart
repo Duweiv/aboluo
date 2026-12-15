@@ -96,6 +96,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('今天的时间线跨分钟移动并在课前课后保留', (tester) async {
+    var now = DateTime(2026, 12, 14, 8, 19);
+    final periods = await LocalSettingsStore.resolvePeriodMap();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: WeekTimetable(
+              schedules: const [],
+              termStart: now,
+              periodMap: periods,
+              onEdit: (_) {},
+              now: () => now,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final line = find.byKey(const ValueKey('timetable-now-line'));
+    expect(line, findsOneWidget);
+    final top = tester.getTopLeft(line).dy;
+
+    now = DateTime(2026, 12, 14, 8, 35);
+    await tester.pump(const Duration(minutes: 1));
+    expect(tester.getTopLeft(line).dy, greaterThan(top));
+
+    now = DateTime(2026, 12, 14, 20, 55);
+    await tester.pump(const Duration(minutes: 1));
+    expect(tester.getTopLeft(line).dy, closeTo(top + 595, 1));
+
+    await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(line.hitTestable(), findsNothing);
+  });
+
   testWidgets('渲染课程块：课名、教室、节次行', (tester) async {
     final monday = mondayOfThisWeek();
     await pumpTimetable(tester, [
