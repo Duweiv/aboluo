@@ -332,8 +332,7 @@ class WeekTimetableState extends State<WeekTimetable> {
         final dayWidth = (constraints.maxWidth - _timeColWidth) / 7;
         final rowsHeight = rowCount * rowHeight + (rowCount - 1) * rowGap;
         // 视口高度不足（如小屏手机）时允许页面纵向滚动，避免表头 + 网格溢出
-        return SingleChildScrollView(
-          child: Column(
+        final grid = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -404,7 +403,27 @@ class WeekTimetableState extends State<WeekTimetable> {
               ],
             ),
           ],
-        ),
+        );
+        return SingleChildScrollView(
+          child: Stack(
+            children: [
+              if (_mondayOf(today) == weekStart)
+                Positioned(
+                  left: _timeColWidth + (today.weekday - 1) * dayWidth,
+                  width: dayWidth,
+                  top: 0,
+                  bottom: 0,
+                  child: const DecoratedBox(
+                    key: ValueKey('timetable-today-column'),
+                    decoration: BoxDecoration(
+                      color: Color(0xFFE5EDF5),
+                      borderRadius: BorderRadius.all(Radius.circular(12)),
+                    ),
+                  ),
+                ),
+              grid,
+            ],
+          ),
         );
       },
     );
@@ -644,40 +663,27 @@ class _DayColumn extends StatelessWidget {
               right: 0,
               height: WeekTimetableState.rowHeight,
               child: GestureDetector(
-                // 课程块叠在底格上方并自行消费点击，这里只收到空白区域
+                behavior: HitTestBehavior.opaque,
                 onTap: selectionMode
                     ? null
-                    : () => onEmptyCellActivate(date, period),
-                child: const SizedBox.expand(),
-              ),
-            ),
-          // WakeUp 式加号块：出现在被点过的空白节次格上
-          if (activeAddPeriod != null &&
-              activeAddPeriod! >= 1 &&
-              activeAddPeriod! <= rowCount)
-            Positioned(
-              top: _topOf(activeAddPeriod!),
-              left: 0,
-              right: 0,
-              height: WeekTimetableState.rowHeight,
-              child: GestureDetector(
-                onTap: () => onAddBlockTap(date, activeAddPeriod!),
-                child: Center(
-                  child: Container(
-                    width: 26,
-                    height: 26,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                      border: Border.all(color: const Color(0xFFC9D0DD)),
-                    ),
-                    child: const Icon(
-                      Icons.add,
-                      size: 16,
-                      color: Color(0xFF8A93A6),
-                    ),
-                  ),
-                ),
+                    : () {
+                        if (activeAddPeriod == period) {
+                          onAddBlockTap(date, period);
+                        } else {
+                          onEmptyCellActivate(date, period);
+                        }
+                      },
+                child: activeAddPeriod == period
+                    ? const DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color(0xFF92AAC6),
+                          borderRadius: BorderRadius.all(Radius.circular(12)),
+                        ),
+                        child: Center(
+                          child: Icon(Icons.add, size: 26, color: Colors.white),
+                        ),
+                      )
+                    : const SizedBox.expand(),
               ),
             ),
           ..._buildBlocks(),
@@ -1135,7 +1141,7 @@ class _HeaderCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final isToday = date == today;
     // WakeUp 式极简表头：星期精简为一个汉字（一/二/…/日），日期只留日号；
-    // 今天用实心圆点标记（主色圆 + 白字）
+    // 今天用浅雾蓝圆底和深色日期标记
     const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1146,7 +1152,7 @@ class _HeaderCell extends StatelessWidget {
           style: TextStyle(
             fontSize: 12,
             fontWeight: isToday ? FontWeight.w700 : FontWeight.w500,
-            color: isToday ? AppTheme.primary : AppTheme.textMuted,
+            color: isToday ? const Color(0xFF526F90) : AppTheme.textMuted,
           ),
         ),
         if (isToday)
@@ -1156,7 +1162,7 @@ class _HeaderCell extends StatelessWidget {
             alignment: Alignment.center,
             decoration: const BoxDecoration(
               shape: BoxShape.circle,
-              color: AppTheme.primary,
+              color: Color(0xFFB5CCE3),
             ),
             child: Text(
               '${date.day}',
@@ -1164,7 +1170,7 @@ class _HeaderCell extends StatelessWidget {
                 fontSize: 9,
                 height: 1,
                 fontWeight: FontWeight.w700,
-                color: Colors.white,
+                color: Color(0xFF314D6B),
               ),
             ),
           )

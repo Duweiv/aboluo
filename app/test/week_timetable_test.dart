@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:schedule_extract_app/models/course.dart';
 import 'package:schedule_extract_app/models/schedule.dart';
+import 'package:schedule_extract_app/screens/timetable_screen.dart';
+import 'package:schedule_extract_app/services/local_schedule_store.dart';
 import 'package:schedule_extract_app/services/course_store.dart';
 import 'package:schedule_extract_app/services/weeks.dart';
 import 'package:schedule_extract_app/widgets/course_form_sheet.dart';
@@ -61,6 +63,52 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
+  testWidgets('空节次首次点击整格填色，换格后再点边缘打开添加菜单', (tester) async {
+    final periods = await LocalSettingsStore.resolvePeriodMap();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TimetableScreen(
+            schedules: const [],
+            courses: const [],
+            termStart: mondayOfThisWeek(),
+            periodMap: periods,
+            courseColor: courseBlockColor,
+            onEdit: (_) {},
+            store: LocalScheduleStore(),
+            courseStore: CourseStore(),
+            onSaved: () async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final y = tester.getCenter(find.text('08:20')).dy;
+    final monday = tester.getCenter(find.text('一')).dx;
+    final tuesday = tester.getCenter(find.text('二')).dx;
+    await tester.tapAt(Offset(monday, y));
+    await tester.pumpAndSettle();
+
+    final plus = find.byIcon(Icons.add);
+    expect(tester.widget<Icon>(plus).color, Colors.white);
+    expect(find.text('新建课程'), findsNothing);
+    final fill = find.ancestor(of: plus, matching: find.byType(DecoratedBox)).first;
+    final box = tester.widget<DecoratedBox>(fill).decoration as BoxDecoration;
+    expect(box.color?.a, 1.0);
+    expect(tester.getSize(fill).height, WeekTimetableState.rowHeight);
+    expect(tester.getSize(fill).width, closeTo(tuesday - monday, 0.01));
+    expect(tester.getCenter(plus), tester.getCenter(fill));
+
+    await tester.tapAt(Offset(tuesday, y));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(plus).dx, closeTo(tuesday, 0.01));
+    await tester.tapAt(tester.getRect(fill).centerRight - const Offset(3, 0));
+    await tester.pumpAndSettle();
+    expect(plus, findsNothing);
+    expect(find.text('新建课程'), findsOneWidget);
+    expect(find.text('新建日程'), findsOneWidget);
+  });
+
   testWidgets('窄屏编辑课程的节次下拉可展开且不溢出', (tester) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -116,6 +164,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final todayColumn = find.byKey(const ValueKey('timetable-today-column'));
+    final column = tester.getRect(todayColumn);
+    expect(column.center.dx, closeTo(tester.getCenter(find.text('一')).dx, 0.01));
+    expect(column.top, lessThan(tester.getCenter(find.text('一')).dy));
+    expect(column.bottom, greaterThan(tester.getCenter(find.text('20:50')).dy));
     final line = find.byKey(const ValueKey('timetable-now-line'));
     expect(line, findsOneWidget);
     final top = tester.getTopLeft(line).dy;
@@ -131,6 +184,7 @@ void main() {
     await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
     await tester.pumpAndSettle();
     expect(line.hitTestable(), findsNothing);
+    expect(todayColumn, findsNothing);
   });
 
   testWidgets('渲染课程块：课名、教室、节次行', (tester) async {

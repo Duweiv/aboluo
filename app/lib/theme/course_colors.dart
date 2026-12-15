@@ -1,25 +1,25 @@
 import 'package:flutter/material.dart';
 
-/// 课程浅底色（原色以 28% 混入暖白），同时用于月历标记。
+/// 课表卡片与月历标记共用的浅色系色板。
 const List<Color> courseBlockPalette = [
-  Color(0xFFDCE1E7), // 雾蓝
-  Color(0xFFECDFDD), // 灰豆沙
-  Color(0xFFE0E5DD), // 鼠尾草绿
-  Color(0xFFE3E0E7), // 燕麦灰紫
-  Color(0xFFEFE6DA), // 暖沙
-  Color(0xFFD9E7EA), // 湖蓝
-  Color(0xFFDAE8E3), // 松石绿
-  Color(0xFFE7E9D6), // 橄榄绿
-  Color(0xFFF3EBD0), // 麦穗黄
-  Color(0xFFF2E3D2), // 杏橙
-  Color(0xFFF1DCD5), // 陶土橙
-  Color(0xFFF0DBDD), // 玫瑰粉
-  Color(0xFFEBDFE6), // 灰兰紫
-  Color(0xFFE0DFEB), // 长春花蓝
-  Color(0xFFD8E4DD), // 桉叶绿
-  Color(0xFFE9EDDD), // 青柠绿
-  Color(0xFFF4E2E1), // 浅珊瑚粉
-  Color(0xFFDFE6EB), // 冰川蓝
+  Color(0xFFC5D7ED), // 雾蓝
+  Color(0xFFE6CACA), // 灰豆沙
+  Color(0xFFCEDFCF), // 鼠尾草绿
+  Color(0xFFDAD2E9), // 燕麦灰紫
+  Color(0xFFEBDAC2), // 暖沙
+  Color(0xFFBDE0E9), // 湖蓝
+  Color(0xFFBFE3D9), // 松石绿
+  Color(0xFFD6DFB9), // 橄榄绿
+  Color(0xFFF2E2AE), // 麦穗黄
+  Color(0xFFF5D7B4), // 杏橙
+  Color(0xFFF0C8B5), // 陶土橙
+  Color(0xFFEFC6D3), // 玫瑰粉
+  Color(0xFFE5CCE1), // 灰兰紫
+  Color(0xFFCCCFF0), // 长春花蓝
+  Color(0xFFC1DFC9), // 桉叶绿
+  Color(0xFFE4E6BE), // 青柠绿
+  Color(0xFFF3CEC9), // 浅珊瑚粉
+  Color(0xFFCFDDE5), // 冰川蓝
 ];
 
 /// 按课名取首选色。
