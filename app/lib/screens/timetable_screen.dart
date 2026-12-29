@@ -184,46 +184,34 @@ class TimetableScreenState extends State<TimetableScreen> {
   @override
   Widget build(BuildContext context) {
     final isEmpty = widget.schedules.isEmpty && widget.courses.isEmpty;
-    return ListView(
-      // 左侧 0：让课表时间列紧贴屏幕左边缘（WeekTimetable 内部自带右留白）
-      padding: const EdgeInsets.fromLTRB(0, 6, 0, 24),
+    return Column(
       children: [
         if (isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Column(
-              children: [
-                const Icon(Icons.grid_view_outlined, size: 42, color: Color(0xFFC3C9D6)),
-                const SizedBox(height: 10),
-                const Text(
-                  '还没有课程',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  '点击右上角「导入课表」或直接点课表空白格子添加',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
-                ),
-              ],
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              '点右上角 ↓ 导入课表，或点空白格添加课程',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
             ),
           ),
-        WeekTimetable(
-          key: _weekKey,
-          schedules: widget.schedules,
-          courses: widget.courses,
-          termStart: widget.termStart,
-          periodMap: widget.periodMap,
-          courseColor: widget.courseColor,
-          onEdit: widget.onEdit,
-          selectionMode: widget.selectionMode,
-          selectedIds: widget.selectedIds,
-          onToggleSelect: widget.onToggleSelect,
-          onHeaderChanged: widget.onHeaderChanged,
-          onEmptyCellTap: _onEmptyCellTap,
-          onEditCourse: _onEditCourse,
+        Expanded(
+          child: WeekTimetable(
+            key: _weekKey,
+            schedules: widget.schedules,
+            courses: widget.courses,
+            termStart: widget.termStart,
+            periodMap: widget.periodMap,
+            courseColor: widget.courseColor,
+            onEdit: widget.onEdit,
+            selectionMode: widget.selectionMode,
+            selectedIds: widget.selectedIds,
+            onToggleSelect: widget.onToggleSelect,
+            onHeaderChanged: widget.onHeaderChanged,
+            onEmptyCellTap: _onEmptyCellTap,
+            onEditCourse: _onEditCourse,
+          ),
         ),
-        const SizedBox(height: 96),
       ],
     );
   }

@@ -74,7 +74,12 @@ class AppTheme {
       dividerTheme: const DividerThemeData(color: border, thickness: 1, space: 1),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: Colors.white,
-        indicatorColor: primary.withValues(alpha: 0.12),
+        indicatorColor: Colors.transparent,
+        elevation: 0,
+        iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
+          size: 22,
+          color: states.contains(WidgetState.selected) ? primary : textMuted,
+        )),
         surfaceTintColor: Colors.transparent,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);

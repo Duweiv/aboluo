@@ -87,11 +87,12 @@ class _TestPdfPage extends Fake implements PdfPage {
 Future<void> _openPreview(WidgetTester tester) async {
   await tester.pumpWidget(const ScheduleExtractApp());
   await tester.pumpAndSettle();
-  await tester.tap(find.text('课表').last);
-  await tester.pumpAndSettle();
-  for (final tooltip in ['批量选择', '刷新', '导入课表', '导出 ICS']) {
-    final button = find.byTooltip(tooltip);
-    expect(tester.getSize(button), const Size(36, 40));
+  for (final tooltip in ['导入课表', '分享日程（ICS）', '更多操作']) {
+    final button = find.ancestor(
+      of: find.byTooltip(tooltip),
+      matching: find.byType(IconButton),
+    );
+    expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
     expect(button.hitTestable(), findsOneWidget);
   }
   await tester.tap(find.byTooltip('导入课表'));
@@ -158,7 +159,9 @@ void main() {
         (await LocalSettingsStore.loadTermStart())?.weekday, DateTime.monday);
     expect(await LocalSettingsStore.loadPeriodMap(), hasLength(10));
 
-    await tester.tap(find.byTooltip('刷新'));
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('刷新'));
     await tester.pumpAndSettle();
     expect(find.text('高等数学'), findsOneWidget);
     await tester.tap(find.text('月历').last);

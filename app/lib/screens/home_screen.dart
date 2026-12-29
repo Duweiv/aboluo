@@ -19,7 +19,7 @@ import 'timetable_screen.dart';
 import '../widgets/course_form_sheet.dart';
 import '../widgets/schedule_form_sheet.dart';
 
-/// 主页：月历 / 课表 / 提取 / 设置 四个页签，数据全部来自本地存储。
+/// 主页：课表 / 月历 / 提取 / 设置 四个页签，数据全部来自本地存储。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -30,7 +30,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final LocalScheduleStore _store = LocalScheduleStore();
   final CourseStore _courseStore = CourseStore();
-  final GlobalKey<TimetableScreenState> _timetableKey = GlobalKey<TimetableScreenState>();
+  final GlobalKey<TimetableScreenState> _timetableKey =
+      GlobalKey<TimetableScreenState>();
 
   int _index = 0;
   List<Schedule> _schedules = const [];
@@ -57,10 +58,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _notifyEnabled = true;
   int _defaultRemind = 15;
 
-  static const List<String> _titles = ['我的日程', '课表', '提取日程', '设置'];
-
-  /// 底部文字导航的页签名
-  static const List<String> _navLabels = ['月历', '课表', '提取', '设置'];
+  static const List<String> _titles = ['课表', '我的日程', '提取日程', '设置'];
 
   @override
   void initState() {
@@ -73,7 +71,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_courses.isEmpty || _termStart == null || _periodMap.isEmpty) {
       return _schedules;
     }
-    return [..._schedules, ...expandCoursesForTerm(_courses, _termStart, _periodMap)];
+    return [
+      ..._schedules,
+      ...expandCoursesForTerm(_courses, _termStart, _periodMap)
+    ];
   }
 
   /// 提醒排期数据：真实日程 + 未来一段时间内的课程实例
@@ -152,7 +153,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _openForm({Schedule? schedule, DateTime? start, DateTime? end}) async {
+  Future<void> _openForm(
+      {Schedule? schedule, DateTime? start, DateTime? end}) async {
     final saved = await ScheduleFormSheet.show(
       context,
       store: _store,
@@ -184,7 +186,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// 新建 / 编辑课程
-  Future<void> _openCourseForm({int? courseId, int? prefillWeekday, int? prefillPeriod}) async {
+  Future<void> _openCourseForm(
+      {int? courseId, int? prefillWeekday, int? prefillPeriod}) async {
     Course? existing;
     if (courseId != null) {
       for (final course in _courses) {
@@ -239,7 +242,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 当前是否"全部日程都已选中"，决定按钮显示「全选」还是「取消全选」
   bool get _allSelected =>
-      _schedules.isNotEmpty && _schedules.every((item) => _selectedIds.contains(item.id));
+      _schedules.isNotEmpty &&
+      _schedules.every((item) => _selectedIds.contains(item.id));
 
   void _enterSelection() => setState(() {
         _selectionMode = true;
@@ -265,7 +269,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _toggleSelectAll() {
     setState(() {
-      _selectedIds = _allSelected ? <int>{} : _schedules.map((item) => item.id).toSet();
+      _selectedIds =
+          _allSelected ? <int>{} : _schedules.map((item) => item.id).toSet();
     });
   }
 
@@ -279,9 +284,12 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('批量删除'),
         content: Text('确定删除选中的 ${ids.length} 条日程？不可恢复'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
+            style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFEF4444)),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('删除'),
           ),
@@ -308,21 +316,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final actionStyle = _index == 1
-        ? IconButton.styleFrom(
-            fixedSize: const Size(36, 40),
-            padding: const EdgeInsets.all(6),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          )
-        : null;
+    final actionStyle =
+        IconButton.styleFrom(minimumSize: const Size.square(48));
     final courseColor = assignCourseColors([
       for (final course in _courses) course.title,
       for (final schedule in _schedules) schedule.title,
     ]);
     return Scaffold(
+      backgroundColor: _index == 0 ? Colors.white : null,
       appBar: AppBar(
+        backgroundColor: _index == 0 ? Colors.white : null,
+        scrolledUnderElevation: 0,
         // 压矮顶栏，突出月历/课表主体（WakeUp 几乎没有顶栏）
-        toolbarHeight: 44,
+        toolbarHeight: _index == 0 ? 48 : 52,
         // 选择模式下用关闭按钮收起，避免误以为返回键会只是退出多选
         leading: _selectionMode
             ? IconButton(
@@ -335,7 +341,7 @@ class _HomeScreenState extends State<HomeScreen> {
         title: _selectionMode
             // 选择模式下显示「已选 N 项」，两页签共用
             ? Text('已选 ${_selectedIds.length} 项')
-            : (_index == 1 && _timetableWeekText.isNotEmpty)
+            : (_index == 0 && _timetableWeekText.isNotEmpty)
                 // 课表页：WakeUp 式左上角「周次 + 今天日期」，点击回到本周
                 ? GestureDetector(
                     onTap: () => _timetableKey.currentState?.goToThisWeek(),
@@ -352,7 +358,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               Text(
                                 _timetableWeekText,
                                 style: const TextStyle(
-                                  fontSize: 15.5,
+                                  fontSize: 17,
                                   fontWeight: FontWeight.w800,
                                   color: Color(0xFF111827),
                                   height: 1.15,
@@ -365,16 +371,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFF0EDE7),
+                                  color: const Color(0xFFEDF4FF),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
                                   _isThisWeek ? '本周' : '回到本周',
                                   style: const TextStyle(
-                                    fontSize: 9.5,
+                                    fontSize: 11,
                                     height: 1.2,
                                     fontWeight: FontWeight.w500,
-                                    color: Color(0xFF887F74),
+                                    color: AppTheme.primary,
                                   ),
                                 ),
                               ),
@@ -384,7 +390,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         Text(
                           _timetableDateText,
                           style: const TextStyle(
-                            fontSize: 9.5,
+                            fontSize: 11,
                             color: Color(0xFF90949B),
                             height: 1.3,
                           ),
@@ -409,65 +415,53 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(width: 4),
               ]
             : [
-                // 月历、课表两个页签共用批量选择/刷新；课表页多选直接勾课程块
-                if (_index == 0 || _index == 1)
-                  IconButton(
-                    style: actionStyle,
-                    onPressed: _enterSelection,
-                    icon: const Icon(Icons.checklist, size: 20),
-                    tooltip: '批量选择',
-                    visualDensity: VisualDensity.compact,
-                  ),
-                if (_index == 0 || _index == 1)
-                  IconButton(
-                    style: actionStyle,
-                    onPressed: _loading ? null : _load,
-                    icon: const Icon(Icons.refresh, size: 20),
-                    tooltip: '刷新',
-                    visualDensity: VisualDensity.compact,
-                  ),
-                if (_index == 1)
+                if (_index == 0) ...[
                   IconButton(
                     style: actionStyle,
                     onPressed: _loading
                         ? null
                         : () => _timetableKey.currentState?.openImportSheet(),
-                    icon: const Icon(Icons.upload_file_outlined, size: 20),
+                    icon: const Icon(Icons.arrow_downward_rounded, size: 22),
                     tooltip: '导入课表',
-                    visualDensity: VisualDensity.compact,
                   ),
-                IconButton(
-                  style: actionStyle,
-                  onPressed: _exportIcs,
-                  icon: const Icon(Icons.ios_share, size: 20),
-                  tooltip: '导出 ICS',
-                  visualDensity: VisualDensity.compact,
-                ),
+                  IconButton(
+                    style: actionStyle,
+                    onPressed: _loading ? null : _exportIcs,
+                    icon: const Icon(Icons.north_east_rounded, size: 21),
+                    tooltip: '分享日程（ICS）',
+                  ),
+                ],
+                if (_index <= 1)
+                  PopupMenuButton<VoidCallback>(
+                    style: actionStyle,
+                    tooltip: '更多操作',
+                    icon: const Icon(Icons.more_horiz_rounded),
+                    onSelected: (action) => action(),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: _enterSelection,
+                        child: const ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.checklist_rounded),
+                          title: Text('批量选择'),
+                        ),
+                      ),
+                      PopupMenuItem(
+                        enabled: !_loading,
+                        value: _load,
+                        child: const ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.refresh_rounded),
+                          title: Text('刷新'),
+                        ),
+                      ),
+                    ],
+                  ),
               ],
       ),
       body: IndexedStack(
         index: _index,
         children: [
-          CalendarScreen(
-            courseColor: courseColor,
-            // 月历显示：真实日程 + 课程虚拟实例（负 id 点开走课程表单）
-            schedules: _displaySchedules,
-            loading: _loading,
-            error: _error,
-            onRefresh: _load,
-            onEdit: _handleEdit,
-            // 「＋ 新建」入口：预填所选日期
-            onAddSchedule: (day) => _openForm(
-              start: DateTime(day.year, day.month, day.day, 9),
-              end: DateTime(day.year, day.month, day.day, 10),
-            ),
-            // 多选状态上提到这里，日历页只负责展示与转发点击
-            selectionMode: _selectionMode,
-            selectedIds: _selectedIds,
-            onToggleSelect: _toggleSelect,
-            onSelectAll: _toggleSelectAll,
-            onClearSelection: () => setState(() => _selectedIds = <int>{}),
-          ),
           TimetableScreen(
             courseColor: courseColor,
             key: _timetableKey,
@@ -493,6 +487,26 @@ class _HomeScreenState extends State<HomeScreen> {
               });
             },
           ),
+          CalendarScreen(
+            courseColor: courseColor,
+            // 月历显示：真实日程 + 课程虚拟实例（负 id 点开走课程表单）
+            schedules: _displaySchedules,
+            loading: _loading,
+            error: _error,
+            onRefresh: _load,
+            onEdit: _handleEdit,
+            // 「＋ 新建」入口：预填所选日期
+            onAddSchedule: (day) => _openForm(
+              start: DateTime(day.year, day.month, day.day, 9),
+              end: DateTime(day.year, day.month, day.day, 10),
+            ),
+            // 多选状态上提到这里，日历页只负责展示与转发点击
+            selectionMode: _selectionMode,
+            selectedIds: _selectedIds,
+            onToggleSelect: _toggleSelect,
+            onSelectAll: _toggleSelectAll,
+            onClearSelection: () => setState(() => _selectedIds = <int>{}),
+          ),
           ExtractScreen(
             store: _store,
             onSaved: _load,
@@ -505,64 +519,38 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      // WakeUp 式底栏：只有文字没有图标；选中项用细下划线标记而非整项变蓝
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Container(
-          height: 46,
-          decoration: BoxDecoration(
-            color: AppTheme.background,
-            border: const Border(top: BorderSide(color: Color(0xFFE8E4DE))),
-          ),
-          child: Row(
-            children: [
-              for (var i = 0; i < _navLabels.length; i++)
-                Expanded(
-                  child: InkWell(
-                    onTap: () {
-                      setState(() {
-                        _index = i;
-                        // 离开月历/课表时收起多选：这两个页签之外没有删除入口，
-                        // 停留在选择模式却没有删除按钮会让人困惑
-                        if (i > 1 && _selectionMode) {
-                          _selectionMode = false;
-                          _selectedIds = <int>{};
-                        }
-                      });
-                    },
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _navLabels[i],
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight:
-                                _index == i ? FontWeight.w600 : FontWeight.w400,
-                            color: _index == i
-                                ? const Color(0xFF1F2937)
-                                : AppTheme.textMuted,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Container(
-                          width: 13,
-                          height: 3,
-                          decoration: BoxDecoration(
-                            color: _index == i
-                                ? const Color(0xFF526778)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+      bottomNavigationBar: NavigationBar(
+        height: 52,
+        labelPadding: EdgeInsets.zero,
+        selectedIndex: _index,
+        onDestinationSelected: (index) {
+          setState(() {
+            _index = index;
+            if (index > 1 && _selectionMode) {
+              _selectionMode = false;
+              _selectedIds = <int>{};
+            }
+          });
+        },
+        destinations: const [
+          NavigationDestination(
+              icon: Icon(Icons.view_week_outlined),
+              selectedIcon: Icon(Icons.view_week, color: AppTheme.primary),
+              label: '课表'),
+          NavigationDestination(
+              icon: Icon(Icons.calendar_month_outlined),
+              selectedIcon: Icon(Icons.calendar_month, color: AppTheme.primary),
+              label: '月历'),
+          NavigationDestination(
+              icon: Icon(Icons.document_scanner_outlined),
+              selectedIcon:
+                  Icon(Icons.document_scanner, color: AppTheme.primary),
+              label: '提取'),
+          NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings, color: AppTheme.primary),
+              label: '设置'),
+        ],
       ),
     );
   }
