@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:schedule_extract_app/main.dart';
 import 'package:schedule_extract_app/services/course_store.dart';
+import 'package:schedule_extract_app/services/app_database.dart';
 import 'package:schedule_extract_app/services/local_settings_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -111,6 +112,7 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
+  setUpAll(AppDatabase.resetForTest);
   setUp(() {
     SharedPreferences.setMockInitialValues({'settings.notify_enabled': false});
     messenger.setMockMethodCallHandler(notifications, (_) async => true);
@@ -173,6 +175,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('本周'), findsOneWidget);
     expect(find.text('回到本周'), findsNothing);
+    // 在打开连接的模拟时钟内关闭它，避免后续测试等待已结束的时钟。
+    await AppDatabase.resetForTest();
   });
 
   testWidgets('已有学期和自定义节次时直接按原配置导入', (tester) async {
@@ -195,5 +199,6 @@ void main() {
     final periods = await LocalSettingsStore.loadPeriodMap();
     expect(periods.single.start, customPeriod.start);
     expect(await LocalSettingsStore.loadTermStart(), termStart);
+    await AppDatabase.resetForTest();
   });
 }

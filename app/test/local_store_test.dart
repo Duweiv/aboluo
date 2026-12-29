@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:schedule_extract_app/models/extraction.dart';
 import 'package:schedule_extract_app/models/schedule.dart';
+import 'package:schedule_extract_app/services/app_database.dart';
 import 'package:schedule_extract_app/services/course_store.dart';
 import 'package:schedule_extract_app/services/local_schedule_store.dart';
 import 'package:schedule_extract_app/services/local_settings_store.dart';
@@ -9,6 +10,8 @@ import 'package:schedule_extract_app/services/weeks.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(AppDatabase.resetForTest);
+  tearDownAll(AppDatabase.resetForTest);
 
   /// 每个用例独立的 mock preferences
   Map<String, Object> freshPrefs() => <String, Object>{};

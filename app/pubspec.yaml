@@ -1,7 +1,7 @@
 name: schedule_extract_app
 description: 文本日程提取系统 · 纯离线 Flutter 客户端（本地存储 + 本地提取，无后端）
 publish_to: 'none'
-version: 2.1.0+3
+version: 2.2.0+4
 
 environment:
   # 代码用到了 Color.withValues / CardThemeData 等 3.27 之后才稳定的 API
@@ -15,8 +15,10 @@ dependencies:
   flutter_localizations:
     sdk: flutter
 
-  # 轻量键值存储：日程本地库、学期设置、通知偏好
+  # 学期设置、通知偏好与旧版数据迁移
   shared_preferences: ^2.3.3
+  # 离线课程、单次调整与日程
+  sqflite: ^2.4.2
   # 本地文件选择（txt / docx / pdf）
   # 10.x 起按 compileSdk 36 编译，与当前 Flutter 工具链一致
   file_picker: ^10.3.3
@@ -39,6 +41,8 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
+  # 测试使用真实的内存 SQLite
+  sqflite_common_ffi: '>=2.3.5 <2.4.0'
 
 flutter:
   uses-material-design: true

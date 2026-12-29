@@ -2,10 +2,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:schedule_extract_app/main.dart';
+import 'package:schedule_extract_app/services/app_database.dart';
 import 'package:schedule_extract_app/screens/timetable_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(AppDatabase.resetForTest);
+
   testWidgets('默认打开课表，只有课表页显示分享和导入', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {

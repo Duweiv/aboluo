@@ -1,19 +1,11 @@
-/// 本地日程存储——替代原 ApiClient + 后端 SQLite。
-///
-/// 数据以 JSON 形式持久化在 SharedPreferences 中（单机单用户，数据量百级，
-/// 无需引入 sqflite 原生依赖）。接口与原 `ApiClient` 的语义一一对应：
-///
-/// * 新建自动分配自增 id 与 created_at/updated_at；
-/// * 更新只改传入的字段并刷新 updated_at；
-/// * 课表导入按 `title + 开始时间` 幂等去重（与原 `/api/timetable/import` 一致）。
+/// 普通日程存储在本地 SQLite 中，与课程共享数据库。
 library;
 
-import 'dart:convert';
-
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../models/extraction.dart';
 import '../models/schedule.dart';
+import 'app_database.dart';
 import 'schedule_validator.dart';
 import 'weeks.dart';
 
@@ -41,225 +33,130 @@ class ImportOutcome {
 const Set<String> kUnplacedLocations = {'未排地点', '未安排', '待定', '无'};
 
 class LocalScheduleStore {
-  static const String _kSchedules = 'store.schedules';
-  static const String _kNextId = 'store.next_id';
-
-  List<Schedule>? _cache;
-
-  Future<SharedPreferences> _prefs() => SharedPreferences.getInstance();
-
+  /// 保留旧接口的 forceReload 参数。读取均直达 SQLite，不再缓存整份列表。
   Future<List<Schedule>> getAll({bool forceReload = false}) async {
-    if (!forceReload && _cache != null) return List.unmodifiable(_cache!);
-    final prefs = await _prefs();
-    final raw = prefs.getString(_kSchedules);
-    List<Schedule> items = const [];
-    if (raw != null && raw.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is List) {
-          items = decoded
-              .whereType<Map<String, dynamic>>()
-              .map(Schedule.fromJson)
-              .toList();
-        }
-      } on FormatException {
-        items = const [];
-      }
-    }
-    _cache = items;
-    return List.unmodifiable(items);
+    final db = await AppDatabase.instance;
+    final rows = await db.query('schedules', orderBy: 'id');
+    return List.unmodifiable(rows.map(AppDatabase.readSchedule));
   }
 
-  Future<void> _saveAll(List<Schedule> items) async {
-    _cache = items;
-    final prefs = await _prefs();
-    final payload = items.map((item) => item.toCacheJson()).toList();
-    await prefs.setString(_kSchedules, jsonEncode(payload));
-  }
-
-  Future<int> _nextId() async {
-    final prefs = await _prefs();
-    final id = prefs.getInt(_kNextId) ?? 1;
-    await prefs.setInt(_kNextId, id + 1);
-    return id;
-  }
-
-  /// 校验不通过时抛 [FormatException]，message 为"字段：原因"换行拼接
-  void _ensureValid({
-    required String title,
-    required ScheduleType type,
-    required DateTime startTime,
-    required DateTime endTime,
-    String? location,
-    String? notes,
-    required bool remindEnabled,
-    required int remindMinutes,
-  }) {
-    final result = validateSchedulePayload({
-      'title': title,
-      'type': type.value,
-      'start_time': Schedule.formatApiTime(startTime),
-      'end_time': Schedule.formatApiTime(endTime),
-      'location': location,
-      'notes': notes,
-      'remind_enabled': remindEnabled,
-      'remind_minutes': remindMinutes,
-    });
-    if (!result.ok) {
-      throw FormatException(result.errors.map((e) => e.toString()).join('\n'));
+  void _ensureValid(Schedule item) {
+    final report = validateSchedulePayload(item.toPayload());
+    if (!report.ok) {
+      throw FormatException(report.errors.join('\n'));
     }
   }
 
-  /// 新建一条日程（表单保存 / 提取结果逐条保存）。
   Future<Schedule> create(Schedule draft) async {
-    _ensureValid(
-      title: draft.title,
-      type: draft.type,
-      startTime: draft.startTime,
-      endTime: draft.endTime,
-      location: draft.location,
-      notes: draft.notes,
-      remindEnabled: draft.remindEnabled,
-      remindMinutes: draft.remindMinutes,
-    );
+    _ensureValid(draft);
+    final db = await AppDatabase.instance;
     final now = DateTime.now();
-    final item = draft.copyWith(
-      id: await _nextId(),
-      createdAt: now,
-      updatedAt: now,
+    final item = draft.copyWith(createdAt: now, updatedAt: now);
+    final id = await db.insert(
+      'schedules',
+      AppDatabase.scheduleRow(item)..remove('id'),
     );
-    final items = [..._cache ?? await getAll()];
-    items.add(item);
-    await _saveAll(items);
-    return item;
+    return item.copyWith(id: id);
   }
 
-  /// 批量新建（提取结果一键保存）。非法项被拒绝并返回原因。
-  Future<(int, List<String>)> bulkCreate(List<ScheduleDraft> drafts) async {
-    final items = [..._cache ?? await getAll()];
-    final errors = <String>[];
-    var created = 0;
-    final now = DateTime.now();
-    for (final draft in drafts) {
-      final result = validateSchedulePayload({
-        'title': draft.title,
-        'type': draft.type.value,
-        'start_time': Schedule.formatApiTime(draft.startTime),
-        'end_time': Schedule.formatApiTime(draft.endTime),
-        'location': draft.location,
-        'notes': draft.notes,
-        'remind_enabled': draft.remindEnabled,
-        'remind_minutes': draft.remindMinutes,
-      });
-      if (!result.ok) {
-        errors.add('${draft.title}：${result.errors.map((e) => e.toString()).join('；')}');
-        continue;
-      }
-      final item = Schedule(
-        id: await _nextId(),
-        title: draft.title,
-        type: draft.type,
-        startTime: draft.startTime,
-        endTime: draft.endTime,
-        location: draft.location,
-        notes: draft.notes,
-        remindEnabled: draft.remindEnabled,
-        remindMinutes: draft.remindMinutes,
-        extractedBy: draft.extractedBy,
-        sourceSnippet: draft.sourceSnippet,
-        createdAt: now,
-        updatedAt: now,
-      );
-      items.add(item);
-      created += 1;
-    }
-    if (created > 0) await _saveAll(items);
-    return (created, errors);
-  }
-
-  /// 整体更新一条日程；[id] 不存在时抛 StateError。
   Future<Schedule> update(Schedule updated) async {
-    final items = [..._cache ?? await getAll()];
-    final index = items.indexWhere((item) => item.id == updated.id);
-    if (index < 0) throw StateError('日程不存在或已被删除');
-    _ensureValid(
-      title: updated.title,
-      type: updated.type,
-      startTime: updated.startTime,
-      endTime: updated.endTime,
-      location: updated.location,
-      notes: updated.notes,
-      remindEnabled: updated.remindEnabled,
-      remindMinutes: updated.remindMinutes,
-    );
+    _ensureValid(updated);
+    final db = await AppDatabase.instance;
     final item = updated.copyWith(updatedAt: DateTime.now());
-    items[index] = item;
-    await _saveAll(items);
+    final count = await db.update(
+      'schedules',
+      AppDatabase.scheduleRow(item)..remove('id'),
+      where: 'id = ?',
+      whereArgs: [item.id],
+    );
+    if (count == 0) throw StateError('日程不存在或已被删除');
     return item;
   }
 
   Future<void> delete(int id) async {
-    final items = [..._cache ?? await getAll()];
-    items.removeWhere((item) => item.id == id);
-    await _saveAll(items);
+    final db = await AppDatabase.instance;
+    await db.delete('schedules', where: 'id = ?', whereArgs: [id]);
   }
 
   Future<int> bulkDelete(List<int> ids) async {
-    final idSet = ids.toSet();
-    final items = [..._cache ?? await getAll()];
-    final remaining = items.where((item) => !idSet.contains(item.id)).toList();
-    final deleted = items.length - remaining.length;
-    if (deleted > 0) await _saveAll(remaining);
-    return deleted;
+    if (ids.isEmpty) return 0;
+    final db = await AppDatabase.instance;
+    return db.transaction((txn) async {
+      // 兼容 SQLite 的绑定参数数量上限。
+      var deleted = 0;
+      for (var i = 0; i < ids.length; i += 500) {
+        final chunk = ids.skip(i).take(500).toList();
+        deleted += await txn.delete(
+          'schedules',
+          where: 'id IN (${List.filled(chunk.length, '?').join(',')})',
+          whereArgs: chunk,
+        );
+      }
+      return deleted;
+    });
   }
 
-  /// 按 title + 开始时间幂等导入提取/课表生成的草稿（与网页端导入语义一致）。
-  Future<ImportOutcome> importDrafts(List<ScheduleDraft> drafts) async {
-    final outcome = ImportOutcome();
-    final items = [..._cache ?? await getAll()];
-    final existing = {
-      for (final item in items) '${item.title}|${Schedule.formatApiTime(item.startTime)}',
-    };
-    final now = DateTime.now();
+  /// 批量新建，非法项不写入，按原顺序返回错误原因。
+  Future<(int, List<String>)> bulkCreate(List<ScheduleDraft> drafts) async {
+    final valid = <ScheduleDraft>[];
+    final errors = <String>[];
     for (final draft in drafts) {
-      final key = '${draft.title}|${Schedule.formatApiTime(draft.startTime)}';
-      outcome.occurrences += 1;
-      if (existing.contains(key)) {
-        outcome.duplicates += 1;
-        continue;
+      final report = validateSchedulePayload(draft.toPayload());
+      if (report.ok) {
+        valid.add(draft);
+      } else {
+        errors.add('${draft.title}：${report.errors.join('；')}');
       }
-      final item = Schedule(
-        id: await _nextId(),
-        title: draft.title,
-        type: draft.type,
-        startTime: draft.startTime,
-        endTime: draft.endTime,
-        location: draft.location,
-        notes: draft.notes,
-        remindEnabled: draft.remindEnabled,
-        remindMinutes: draft.remindMinutes,
-        extractedBy: draft.extractedBy,
-        sourceSnippet: draft.sourceSnippet,
-        createdAt: now,
-        updatedAt: now,
-      );
-      items.add(item);
-      existing.add(key);
-      outcome.created += 1;
     }
-    if (outcome.created > 0) await _saveAll(items);
-    return outcome;
+    await bulkCreateInternal(valid);
+    return (valid.length, errors);
+  }
+
+  /// 按标题和开始时间幂等导入。读取去重键与批量插入在同一事务内。
+  Future<ImportOutcome> importDrafts(List<ScheduleDraft> drafts) async {
+    final db = await AppDatabase.instance;
+    return db.transaction((txn) async {
+      final rows =
+          await txn.query('schedules', columns: ['title', 'start_time']);
+      final existing = {
+        for (final row in rows) (row['title'], row['start_time']),
+      };
+      final outcome = ImportOutcome()..occurrences = drafts.length;
+      final pending = <ScheduleDraft>[];
+      for (final draft in drafts) {
+        final key = (draft.title, Schedule.formatApiTime(draft.startTime));
+        if (existing.add(key)) {
+          pending.add(draft);
+        } else {
+          outcome.duplicates++;
+        }
+      }
+      await _writeDrafts(txn, pending);
+      outcome.created = pending.length;
+      return outcome;
+    });
   }
 
   Future<void> bulkCreateInternal(
     List<ScheduleDraft> drafts, {
     String? sourceFilename,
   }) async {
-    final items = [..._cache ?? await getAll()];
+    if (drafts.isEmpty) return;
+    final db = await AppDatabase.instance;
+    await _writeDrafts(db, drafts, sourceFilename: sourceFilename);
+  }
+
+  Future<void> _writeDrafts(
+    DatabaseExecutor db,
+    List<ScheduleDraft> drafts, {
+    String? sourceFilename,
+  }) async {
+    if (drafts.isEmpty) return;
+    final batch = db.batch();
     final now = DateTime.now();
     for (final draft in drafts) {
       final item = Schedule(
-        id: await _nextId(),
+        id: 0,
         title: draft.title,
         type: draft.type,
         startTime: draft.startTime,
@@ -274,9 +171,9 @@ class LocalScheduleStore {
         createdAt: now,
         updatedAt: now,
       );
-      items.add(item);
+      batch.insert('schedules', AppDatabase.scheduleRow(item)..remove('id'));
     }
-    await _saveAll(items);
+    await batch.commit(noResult: true);
   }
 }
 
