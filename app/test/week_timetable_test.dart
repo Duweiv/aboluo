@@ -3,13 +3,17 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:schedule_extract_app/models/course.dart';
+import 'package:schedule_extract_app/models/course_exception.dart';
 import 'package:schedule_extract_app/models/schedule.dart';
+import 'package:schedule_extract_app/screens/calendar_screen.dart';
 import 'package:schedule_extract_app/screens/timetable_screen.dart';
+import 'package:schedule_extract_app/services/course_expansion.dart';
 import 'package:schedule_extract_app/services/local_schedule_store.dart';
 import 'package:schedule_extract_app/services/course_store.dart';
 import 'package:schedule_extract_app/services/weeks.dart';
 import 'package:schedule_extract_app/widgets/course_form_sheet.dart';
 import 'package:schedule_extract_app/services/local_settings_store.dart';
+import 'package:schedule_extract_app/theme/app_theme.dart';
 import 'package:schedule_extract_app/theme/course_colors.dart';
 import 'package:schedule_extract_app/widgets/month_grid.dart';
 import 'package:schedule_extract_app/widgets/week_timetable.dart';
@@ -63,6 +67,176 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
+  testWidgets('跨周调课和补课按实际日期跳转，窄屏点击保留原课次', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final monday = mondayOfThisWeek();
+    final periods = await LocalSettingsStore.resolvePeriodMap();
+    final instances = expandCoursesForTerm(
+      const [
+        Course(
+          id: 5,
+          title: '操作系统',
+          weekday: 1,
+          startPeriod: 1,
+          endPeriod: 2,
+          weeksSpec: WeekSpec(weeks: [1]),
+        ),
+      ],
+      monday,
+      periods,
+      exceptions: const [
+        CourseException(
+          id: 11,
+          courseId: 5,
+          sourceWeek: 1,
+          kind: CourseExceptionKind.move,
+          targetWeek: 2,
+          weekday: 3,
+          startPeriod: 1,
+          endPeriod: 1,
+          location: '文渊楼 C 座 129',
+        ),
+        CourseException(
+          id: 12,
+          courseId: 5,
+          sourceWeek: 1,
+          kind: CourseExceptionKind.makeup,
+          targetWeek: 2,
+          weekday: 5,
+          startPeriod: 3,
+          endPeriod: 4,
+        ),
+      ],
+    );
+    final key = GlobalKey<WeekTimetableState>();
+    final edits = <Schedule>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WeekTimetable(
+            key: key,
+            termStart: monday,
+            periodMap: periods,
+            schedules: const [],
+            courseOccurrences: instances,
+            onEdit: edits.add,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('操作系统'), findsNothing);
+    key.currentState!.showWeekWithCourses();
+    await tester.pumpAndSettle();
+    expect(find.text('操作系统'), findsNWidgets(2));
+    await tester.tap(find.text('调课'));
+    await tester.tap(find.text('补课'));
+    await tester.pumpAndSettle();
+    expect(edits.map((item) => item.courseException?.id), [11, 12]);
+    expect(edits.first.courseSourceWeek, 1);
+    expect(edits.first.startTime.weekday, DateTime.wednesday);
+    expect(edits.last.startTime.weekday, DateTime.friday);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('折叠列表点击补课，按实例回传同名同时间的记录', (tester) async {
+    final monday = mondayOfThisWeek();
+    final periods = await LocalSettingsStore.resolvePeriodMap();
+    final start = monday.add(const Duration(hours: 8, minutes: 20));
+    final makeup = Schedule(
+      id: -1,
+      title: '高等数学',
+      type: ScheduleType.course,
+      startTime: start,
+      endTime: start.add(const Duration(minutes: 45)),
+      courseSourceWeek: 1,
+      courseException: const CourseException(
+        id: 7,
+        kind: CourseExceptionKind.makeup,
+        courseId: 1,
+        sourceWeek: 1,
+        targetWeek: 1,
+        weekday: 1,
+        startPeriod: 1,
+        endPeriod: 1,
+      ),
+    );
+    Schedule? edited;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WeekTimetable(
+            termStart: monday,
+            periodMap: periods,
+            schedules: [
+              for (final id in [1, 2])
+                course(
+                  id: id,
+                  title: makeup.title,
+                  start: start,
+                  end: makeup.endTime,
+                ),
+            ],
+            courseOccurrences: [makeup],
+            onEdit: (item) => edited = item,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('3 门课'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('补课'));
+    await tester.pumpAndSettle();
+    expect(edited, same(makeup));
+  });
+
+  testWidgets('月历窄屏显示调课标签，点按回传完整实例', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day, 8, 20);
+    final instance = Schedule(
+      id: -1,
+      title: '计算机组成原理',
+      type: ScheduleType.course,
+      location: '长清湖校区文渊楼 C 座 129',
+      startTime: start,
+      endTime: start.add(const Duration(minutes: 45)),
+      courseSourceWeek: 2,
+      courseException: CourseException(
+        id: 4,
+        courseId: 1,
+        sourceWeek: 2,
+        kind: CourseExceptionKind.move,
+        targetWeek: 1,
+        weekday: now.weekday,
+        startPeriod: 1,
+        endPeriod: 1,
+      ),
+    );
+    Schedule? edited;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Scaffold(
+          body: CalendarScreen(
+            schedules: [instance],
+            courseColor: courseBlockColor,
+            onEdit: (item) => edited = item,
+            onRefresh: () async {},
+            onAddSchedule: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('调课'));
+    await tester.tap(find.text('调课'));
+    expect(edited, same(instance));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('空节次首次点击显示虚线加号，换格后再点边缘打开添加菜单', (tester) async {
     final periods = await LocalSettingsStore.resolvePeriodMap();
     await tester.pumpWidget(
@@ -70,7 +244,7 @@ void main() {
         home: Scaffold(
           body: TimetableScreen(
             schedules: const [],
-            courses: const [],
+            courseOccurrences: const [],
             termStart: mondayOfThisWeek(),
             periodMap: periods,
             courseColor: courseBlockColor,

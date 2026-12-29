@@ -6,7 +6,7 @@ import 'package:share_plus/share_plus.dart';
 
 /// ICS 文件的落地与分享。
 ///
-/// 思路：从后端拿到标准 RFC 5545 文本 → 写入应用文档目录 → 交给系统分享面板，
+/// 将本地生成的 RFC 5545 文本写入应用文档目录，交给系统分享面板，
 /// 用户可选择"日历"直接导入，也可以发到微信/邮箱。
 class ExportService {
   ExportService._();

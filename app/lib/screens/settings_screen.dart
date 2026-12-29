@@ -16,12 +16,14 @@ class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
     required this.scheduleCount,
+    required this.courseCount,
     required this.termStart,
     required this.periodEntries,
     this.onDataChanged,
   });
 
   final int scheduleCount;
+  final int courseCount;
   final DateTime? termStart;
   final List<PeriodMapEntry> periodEntries;
   final Future<void> Function()? onDataChanged;
@@ -240,15 +242,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (picked == null || picked == _defaultRemind) return;
     setState(() => _defaultRemind = picked);
     await SettingsService.saveDefaultRemind(picked);
+    await widget.onDataChanged?.call();
   }
 
   Future<void> _clearAllSchedules() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('清空全部日程'),
-        content: Text('确定删除本机全部 ${widget.scheduleCount} 条日程？不可恢复。'
-            '建议先在课表右上角分享日程，保存 ICS 备份。'),
+        title: const Text('清空个人日程'),
+        content: Text('确定删除本机全部 ${widget.scheduleCount} 条个人日程？删除后无法恢复。'
+            '课程和课程调整记录将保留。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -266,7 +269,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final store = LocalScheduleStore();
     final all = await store.getAll();
     await store.bulkDelete(all.map((item) => item.id).toList());
-    _snack('已清空全部日程');
+    _snack('已清空个人日程');
     await widget.onDataChanged?.call();
   }
 
@@ -335,7 +338,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _group('本机数据', const Color(0xFF78654C), [
               ListTile(
                 leading: const Icon(Icons.storage_rounded),
-                title: Text('共 $count 条日程'),
+                title: Text('${widget.courseCount} 门课程 · $count 条个人日程'),
                 subtitle: const Text('仅保存在本机，卸载前请先备份'),
               ),
               ListTile(
@@ -343,12 +346,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 iconColor: Theme.of(context).colorScheme.error,
                 textColor: Theme.of(context).colorScheme.error,
                 leading: const Icon(Icons.delete_outline_rounded),
-                title: const Text('清空全部日程'),
+                title: const Text('清空个人日程'),
                 onTap: count == 0 ? null : _clearAllSchedules,
               ),
             ]),
             const SizedBox(height: 20),
-            const Text('离线版  ·  2.1.0',
+            const Text('离线版  ·  2.2.0',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
           ],

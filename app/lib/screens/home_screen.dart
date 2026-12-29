@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/course.dart';
+import '../models/course_exception.dart';
 import '../models/schedule.dart';
 import '../theme/app_theme.dart';
 import '../theme/course_colors.dart';
@@ -16,6 +17,8 @@ import 'calendar_screen.dart';
 import 'extract_screen.dart';
 import 'settings_screen.dart';
 import 'timetable_screen.dart';
+import '../widgets/course_actions.dart';
+import '../widgets/course_exception_sheet.dart';
 import '../widgets/course_form_sheet.dart';
 import '../widgets/schedule_form_sheet.dart';
 
@@ -55,7 +58,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _selectionMode = false;
   Set<int> _selectedIds = <int>{};
 
-  bool _notifyEnabled = true;
+  List<CourseException> _exceptions = const [];
+  List<Schedule> _occurrences = const [];
   int _defaultRemind = 15;
 
   static const List<String> _titles = ['课表', '我的日程', '提取日程', '设置'];
@@ -63,91 +67,60 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _bootstrap();
+    _load();
   }
 
-  /// 月历显示的数据：真实日程 + 课程虚拟展开的上课实例（负 id，不参与多选）
-  List<Schedule> get _displaySchedules {
-    if (_courses.isEmpty || _termStart == null || _periodMap.isEmpty) {
-      return _schedules;
-    }
-    return [
-      ..._schedules,
-      ...expandCoursesForTerm(_courses, _termStart, _periodMap)
-    ];
-  }
+  List<Schedule> get _displaySchedules => [..._schedules, ..._occurrences];
 
-  /// 提醒排期数据：真实日程 + 未来一段时间内的课程实例
-  List<Schedule> get _notificationSchedules {
-    if (_courses.isEmpty) return _schedules;
-    return [
-      ..._schedules,
-      ...expandCoursesForNotifications(_courses, _termStart, _periodMap),
-    ];
-  }
-
-  /// 启动流程：迁移存量课程 → 读取本地数据与通知偏好
-  Future<void> _bootstrap() async {
-    await _courseStore.migrateFromSchedules(_store);
-    final schedules = await _store.getAll();
-    final courses = await _courseStore.getAll();
-    final termStart = await LocalSettingsStore.loadTermStart();
-    final periodEntries = await LocalSettingsStore.loadPeriodMap();
-    final periodMap =
-        await LocalSettingsStore.resolvePeriodMap(entries: periodEntries);
-    final enabled = await SettingsService.loadNotifyEnabled();
-    final remind = await SettingsService.loadDefaultRemind();
-    if (!mounted) return;
-    setState(() {
-      _schedules = schedules.toList();
-      _courses = courses.toList();
-      _termStart = termStart;
-      _periodEntries = periodEntries;
-      _periodMap = periodMap;
-      _notifyEnabled = enabled;
-      _defaultRemind = remind;
-      _loading = false;
-    });
-    if (_notifyEnabled) {
-      await NotificationService.instance.syncAll(_notificationSchedules);
-    }
-  }
-
-  /// 重新从本地库读取（新建/编辑/删除/导入后调用）
+  /// 首次打开数据库会自动迁移旧数据。若之前未配置学期，设置日期后再合并旧课次。
   Future<void> _load() async {
     if (!mounted) return;
     setState(() {
       _loading = true;
       _error = null;
     });
-
     try {
-      final schedules = await _store.getAll(forceReload: true);
-      final courses = await _courseStore.getAll(forceReload: true);
+      await _courseStore.migrateFromSchedules(_store);
+      final schedules = await _store.getAll();
+      final courses = await _courseStore.getAll();
+      final exceptions = await _courseStore.getExceptions();
       final termStart = await LocalSettingsStore.loadTermStart();
       final periodEntries = await LocalSettingsStore.loadPeriodMap();
       final periodMap =
           await LocalSettingsStore.resolvePeriodMap(entries: periodEntries);
+      final enabled = await SettingsService.loadNotifyEnabled();
+      final remind = await SettingsService.loadDefaultRemind();
+      final occurrences = expandCoursesForTerm(courses, termStart, periodMap,
+          exceptions: exceptions);
       if (!mounted) return;
       setState(() {
-        _schedules = schedules.toList();
-        _courses = courses.toList();
+        _schedules = schedules;
+        _courses = courses;
+        _exceptions = exceptions;
+        _occurrences = occurrences;
         _termStart = termStart;
         _periodEntries = periodEntries;
         _periodMap = periodMap;
+        _defaultRemind = remind;
         _loading = false;
-        // 数据变了（导入后被删过），把已经不存在 id 从选中集合里摘掉
         final validIds = schedules.map((item) => item.id).toSet();
         _selectedIds = _selectedIds.where(validIds.contains).toSet();
       });
-      if (_notifyEnabled) {
-        // 全量重排提醒：逻辑简单，且不会出现"改了时间但提醒没更新"的问题
-        await NotificationService.instance.syncAll(_notificationSchedules);
+      if (enabled) {
+        try {
+          await NotificationService.instance.syncAll([
+            ...schedules,
+            ...courseNotifications(occurrences),
+          ]);
+        } on Exception {
+          _snack('系统提醒未能更新，请检查通知权限后刷新');
+        }
       }
-    } on FormatException catch (error) {
+    } on Exception catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = error.message;
+        _error =
+            error is FormatException ? error.message : '本机数据读取失败，请检查存储空间并重试';
         _loading = false;
       });
     }
@@ -163,68 +136,152 @@ class _HomeScreenState extends State<HomeScreen> {
       defaultEnd: end,
       defaultRemindMinutes: _defaultRemind,
     );
-    if (saved == true) {
-      await _load();
-      await _syncNotifications();
-    }
+    if (saved == true) await _load();
   }
 
-  /// 单条增删改之后重新排一次通知
-  Future<void> _syncNotifications() async {
-    if (!_notifyEnabled) return;
-    await _store.getAll(forceReload: true);
-    await NotificationService.instance.syncAll(_notificationSchedules);
-  }
-
-  /// 月历点击的条目：负 id 是课程虚拟实例 → 打开课程表单编辑整门课
   void _handleEdit(Schedule schedule) {
-    if (schedule.id < 0) {
-      _openCourseForm(courseId: -schedule.id);
+    final week = schedule.courseSourceWeek;
+    if (week == null) {
+      _openForm(schedule: schedule);
       return;
     }
-    _openForm(schedule: schedule);
+    _courseActions(-schedule.id, week, schedule.courseException);
   }
 
-  /// 新建 / 编辑课程
-  Future<void> _openCourseForm(
-      {int? courseId, int? prefillWeekday, int? prefillPeriod}) async {
-    Course? existing;
-    if (courseId != null) {
-      for (final course in _courses) {
-        if (course.id == courseId) {
-          existing = course;
-          break;
-        }
-      }
-    }
-    final periodMap = _periodMap.isNotEmpty
-        ? _periodMap
-        : await LocalSettingsStore.resolvePeriodMap();
-    if (!mounted) return;
-    final saved = await CourseFormSheet.show(
+  Future<void> _openHistory() async {
+    final change = await showCourseHistory(
       context,
-      store: _courseStore,
-      periodMap: periodMap,
-      course: existing,
-      prefillWeekday: prefillWeekday,
-      prefillPeriod: prefillPeriod,
-      defaultRemindMinutes: _defaultRemind,
+      courses: _courses,
+      changes: _exceptions.reversed.toList(),
+      termStart: _termStart,
     );
-    if (saved == true) {
+    if (change == null || !mounted) return;
+    await _courseActions(change.courseId, change.sourceWeek, change);
+  }
+
+  Future<void> _courseActions(
+      int courseId, int sourceWeek, CourseException? change) async {
+    final course = _courses.where((item) => item.id == courseId).firstOrNull;
+    if (course == null) return;
+    final action = await showCourseActions(context,
+        course: course,
+        sourceWeek: sourceWeek,
+        termStart: _termStart,
+        change: change);
+    if (action == null || !mounted) return;
+    switch (action) {
+      case CourseAction.editSeries:
+        final saved = await CourseFormSheet.show(
+          context,
+          store: _courseStore,
+          periodMap: _periodMap,
+          course: course,
+          defaultRemindMinutes: _defaultRemind,
+        );
+        if (saved == true) await _load();
+      case CourseAction.undo:
+        if (change != null) await _undoChange(course, change);
+      case CourseAction.adjust:
+      case CourseAction.addMakeup:
+        final termStart = _termStart;
+        if (termStart == null) return;
+        final addMakeup = action == CourseAction.addMakeup;
+        final schedules = _displaySchedules;
+        final draft = await CourseExceptionSheet.show(
+          context,
+          course: course,
+          sourceWeek: sourceWeek,
+          termStart: termStart,
+          periodMap: _periodMap,
+          existing: addMakeup ? null : change,
+          makeupOnly: addMakeup,
+          findConflicts: (draft) => courseConflicts(
+            course: course,
+            draft: draft,
+            termStart: termStart,
+            periodMap: _periodMap,
+            schedules: schedules,
+          ),
+        );
+        if (draft == null || !mounted) return;
+        await _writeChange(() => _courseStore.saveException(draft),
+            '${course.title}已${draft.kind.label}，可在「课程调整记录」中撤销');
+    }
+  }
+
+  Future<void> _undoChange(Course course, CourseException change) async {
+    final undo = '撤销${change.kind.label}';
+    final result = change.kind == CourseExceptionKind.makeup
+        ? '移除本次补课，其他安排不变。'
+        : '恢复第${change.sourceWeek}周的原始上课安排，其他安排不变。';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('确定$undo？'),
+        content: Text('「${course.title}」将$result'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true), child: Text(undo)),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _writeChange(() => _courseStore.deleteException(change.id), '已$undo');
+  }
+
+  Future<void> _writeChange(
+      Future<void> Function() write, String message) async {
+    try {
+      await write();
       await _load();
-      await _syncNotifications();
+      if (_error == null) _snack(message);
+    } on FormatException catch (error) {
+      _snack(error.message);
+    } on Exception {
+      _snack('无法保存调整，请刷新后重试');
     }
   }
 
   Future<void> _exportIcs() async {
+    if (_courses.isNotEmpty && _termStart == null) {
+      _snack('请先在设置中选择开学日期，再分享课表');
+      return;
+    }
+    List<Schedule> items = _displaySchedules;
+    if (_occurrences.isNotEmpty && _schedules.isNotEmpty) {
+      final all = await showModalBottomSheet<bool>(
+        context: context,
+        showDragHandle: true,
+        builder: (context) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: const Icon(Icons.calendar_view_week_rounded),
+              title: const Text('仅分享课表'),
+              subtitle: const Text('包含调课和补课，跳过已停的课'),
+              onTap: () => Navigator.pop(context, false),
+            ),
+            ListTile(
+              leading: const Icon(Icons.calendar_month_rounded),
+              title: const Text('分享课表和个人日程'),
+              onTap: () => Navigator.pop(context, true),
+            ),
+          ]),
+        ),
+      );
+      if (all == null || !mounted) return;
+      if (!all) items = _occurrences;
+    }
+    if (items.isEmpty) {
+      _snack('暂无可分享的日程');
+      return;
+    }
     try {
-      final schedules = await _store.getAll();
-      final bytes = buildCalendarBytes(schedules.toList());
+      final bytes = buildCalendarBytes(items);
       await ExportService.exportAndShare(bytes);
-      if (!mounted) return;
-      _snack('已导出 ${bytes.length ~/ 1024} KB 的 ICS 文件');
+      _snack('已导出 ${items.length} 条日程');
     } on FormatException catch (error) {
-      if (!mounted) return;
       _snack(error.message);
     }
   }
@@ -306,7 +363,6 @@ class _HomeScreenState extends State<HomeScreen> {
         _selectedIds = <int>{};
       });
       await _load();
-      await _syncNotifications();
       _snack('已删除 $deleted 条');
     } on FormatException catch (error) {
       if (!mounted) return;
@@ -316,6 +372,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_error != null) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: _load, child: const Text('重新读取')),
+            ]),
+          ),
+        ),
+      );
+    }
     final actionStyle =
         IconButton.styleFrom(minimumSize: const Size.square(48));
     final courseColor = assignCourseColors([
@@ -439,6 +509,15 @@ class _HomeScreenState extends State<HomeScreen> {
                     onSelected: (action) => action(),
                     itemBuilder: (_) => [
                       PopupMenuItem(
+                        enabled: !_loading,
+                        value: _openHistory,
+                        child: const ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.history_rounded),
+                          title: Text('课程调整记录'),
+                        ),
+                      ),
+                      PopupMenuItem(
                         value: _enterSelection,
                         child: const ListTile(
                           contentPadding: EdgeInsets.zero,
@@ -466,7 +545,7 @@ class _HomeScreenState extends State<HomeScreen> {
             courseColor: courseColor,
             key: _timetableKey,
             schedules: _schedules,
-            courses: _courses,
+            courseOccurrences: _occurrences,
             termStart: _termStart,
             periodMap: _periodMap,
             onEdit: _handleEdit,
@@ -489,7 +568,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           CalendarScreen(
             courseColor: courseColor,
-            // 月历显示：真实日程 + 课程虚拟实例（负 id 点开走课程表单）
+            // 月历显示：真实日程 + 课程虚拟实例（点开可选择本次或整门课）
             schedules: _displaySchedules,
             loading: _loading,
             error: _error,
@@ -513,6 +592,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           SettingsScreen(
             scheduleCount: _schedules.length,
+            courseCount: _courses.length,
             termStart: _termStart,
             periodEntries: _periodEntries,
             onDataChanged: _load,

@@ -1,150 +1,48 @@
-# 安卓客户端（Flutter）
+# 阿波罗 · Flutter 安卓客户端
 
-与 FastAPI 后端共享同一套接口：本地文件选择、日程缓存、系统通知提醒、ICS 导出。
+客户端可独立离线运行。课表 PDF 在手机上解析，课程和个人日程保存在应用私有目录中的 SQLite 数据库。学期起点、节次时间和提醒偏好仍由 SharedPreferences 保存。网页端与手机客户端分别管理数据。
 
-## 1. 环境要求
+## 运行与验证
 
-| 依赖 | 版本 | 说明 |
-| --- | --- | --- |
-| Flutter | ≥ 3.27（Dart ≥ 3.6） | 用到了 `Color.withValues`、`CardThemeData`、`DropdownButtonFormField.initialValue` |
-| JDK | 17 | AGP 8.x / Gradle 9.x 要求 |
-| Android SDK | platform 36 + build-tools 36 | `compileSdk = flutter.compileSdkVersion` |
-
-首次运行前可先自检：
+使用符合 `pubspec.yaml` 要求的 Flutter SDK，并通过 Android Studio 配置 Android SDK。进入仓库的 `app` 目录后执行以下命令。
 
 ```bash
 flutter doctor -v
-```
-
-## 2. 运行
-
-```bash
-cd app
 flutter pub get
-flutter devices            # 确认已连接模拟器/真机
-flutter run                # 调试运行
+flutter analyze
+flutter test
+flutter devices
+flutter run
 ```
 
-**后端地址是最容易踩的坑**，在 App 的「设置 → 后端地址」里填：
+单元测试和组件测试通过 `sqflite_common_ffi` 使用内存数据库。重启和迁移回滚测试使用独立临时文件。测试不读取手机上的应用数据。
 
-| 运行环境 | 地址 |
-| --- | --- |
-| Android 模拟器（AVD） | `http://10.0.2.2:8000`（默认值，直接指向宿主机） |
-| 真机 + 同一 Wi-Fi | `http://<电脑局域网IP>:8000`，例如 `http://192.168.1.10:8000` |
-| 真机 + USB | `adb reverse tcp:8000 tcp:8000` 后填 `http://127.0.0.1:8000` |
+## 调整一次课程
 
-后端启动时必须监听 `0.0.0.0`（默认命令已带 `--host 0.0.0.0`），否则真机连不上。
-填好后点「保存并测试」，页面会显示后端版本与提取引擎状态。
+1. 在「设置」中核对开学日期和节次时间。第 1 周从周一开始。也可以在首次导入课表 PDF 时设置开学日期。
+2. 在「课表」或「月历」中点按一节课，选择「调整本次课程」。需要修改每周安排时，选择「编辑整门课」。
+3. 调课可以跨周、改星期、改起止节次或只换教室。教室留空会沿用整门课的地点。停课只取消所选课次，补课额外增加一节。
+4. 在确认前核对新旧安排。与其他课程或个人日程时间重叠时会列出冲突项，仍可继续保存。首尾相接的两个时间段可以正常安排。
+5. 在右上角「更多操作 → 课程调整记录」中点按记录，可修改或撤销，包括已从课表中消失的停课。停课后还可「另加一次补课」。
 
-## 3. 构建 APK
+周课表、月历、系统提醒和 ICS 导出共用调整后的课次。右上角斜箭头用于分享，在有个人日程和课程时可以单独分享课表。ICS 是日历快照，不能恢复原始周次规则与调整记录。
+
+## 存储与迁移
+
+- `lib/services/app_database.dart` 首次创建 `aboluo.db` 时，在同一事务中导入旧版 `store.courses` 和 `store.schedules`。保留原 ID、后续自增序号和旧偏好原文。失败会回滚，修复后可重试。成功后只更新 SQLite，旧版不会读取之后的变更。
+- `courses` 保存每门课的周次、星期、节次等基础信息。`schedules` 保存带实际日期和时刻的个人日程。早期按周拆开的课表日程在配置学期起点后执行一次合并。
+- `course_exceptions` 通过课程 ID 和原周次定位课次。每个原课次最多有一条调课或停课记录，允许多个独立补课。编辑整门课时若要移除有调整的周次，需先撤销相应记录。删除整门课会连同它的调整一起删除。
+- `lib/services/course_expansion.dart` 提供实际课次展开、提醒编号和时间冲突判断。新入口应先校验 `CourseException` 并展示冲突，再由 `CourseStore.saveException` 保存，最后刷新页面和提醒。
+
+## 构建和限制
 
 ```bash
-flutter build apk --debug        # 调试包，产物 build/app/outputs/flutter-apk/app-debug.apk
-flutter build apk --release      # 正式包（默认用 debug 签名，见下方说明）
-flutter build appbundle          # 上架用 AAB
+flutter build apk --debug
+flutter build apk --release --split-per-abi
 ```
 
-实测结果（Flutter 3.50.2 + JDK 17 + Android SDK 36）：
+APK 位于 `build/app/outputs/flutter-apk/`。当前 release 构建沿用调试签名，仅供试用。覆盖安装时需要使用相同包名和签名。卸载或清除应用数据会移除本机数据库和旧偏好。
 
-```
-√ Built build\app\outputs\flutter-apk\app-release.apk (55.2MB)
-```
-
-`android/app/build.gradle.kts` 里 release 仍使用 debug 签名（Flutter 模板默认行为），
-正式发布请自行生成 keystore 并替换 `signingConfig`：
-
-```bash
-keytool -genkey -v -keystore upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload
-```
-
-> 如果 `android/` 目录缺失（例如只复制了 `lib/`），在 `app/` 下执行
-> `flutter create --platforms=android --project-name schedule_extract_app .`
-> 即可补齐平台工程；本仓库已包含完整的 `android/`，一般无需此步。
-
-> `android/local.properties`（含 `flutter.sdk`、`sdk.dir`）是机器相关文件，已加入 `.gitignore`，
-> 首次构建时 Flutter 会依据 `ANDROID_HOME` / Android Studio 配置自动生成；
-> 若报 "SDK location not found"，手动写入 `sdk.dir=<你的 Android SDK 路径>` 即可。
-
-> 首次构建要下载 Gradle 发行包（约 240MB）与 AGP 依赖。若公司网络/沙箱导致
-> `services.gradle.org` 证书校验失败（`PKIX path building failed`），
-> 可手动下载 `gradle-9.5.0-all.zip` 放进
-> `~/.gradle/wrapper/dists/gradle-9.5.0-all/<hash>/`，Gradle 会自动复用。
-
-## 4. 功能与实现
-
-| 能力 | 实现 |
-| --- | --- |
-| 文本提取 | "提取"页粘贴文本 → `POST /api/extract/text` → 预览勾选 → `POST /api/schedules/bulk` |
-| 本地文件 | `file_picker`（`withData: true`）读字节 → `POST /api/extract/file`（txt / docx / 可复制 pdf，≤8MB） |
-| 日历 | 自绘月历网格（类型色点）+ 选中日期的日程列表，无第三方日历依赖 |
-| 编辑 | 底部弹层；保存前调用 `/api/schedules/validate`，与网页端、后端同一套规则 |
-| 提醒 | `flutter_local_notifications` + `timezone`，提醒时间 = `start - remind_minutes`；每次增删改后全量重排（`syncAll`） |
-| 缓存 | `shared_preferences` 存最近一次同步的日程；断网时展示缓存并提示离线 |
-| 导出 | `GET /api/schedules/export.ics` → 落盘到应用文档目录 → `share_plus` 调起系统分享 |
-| 课表视图 | 日历页顶部「月历 / 课表」切换；课表 7 列（周一…周日），**行由数据里出现的开始/结束时刻生成**，不对齐固定课表 |
-| 密集格子 | 同一格里 ≥3 条只显示「N 门课」，点开弹窗看全部详情；<3 条显示简写课程名（前 6 字） |
-| 地点直显 | 每个格子的第二行就是完整教室；折叠格里在数量下方列出该格所有教室（去重），无教室显示「地点待确认」 |
-| 批量删除 | AppBar 进入多选 → 勾选 / 全选 / 取消全选 → 确认后 `POST /api/schedules/bulk-delete` |
-| 学期锚点 | 设置页「第 1 周的周一」→ `PUT /api/settings`；未设置时任何"第 N 周→日期"都显示【待确认】 |
-| 空间码 | 设置页「空间码」填与网页端相同的码 → 每个请求带 `X-Owner-Key`，多人共用后端时只看到自己的日程；留空 = `default` 空间 |
-
-> 课表视图的时间**只来自解析结果**：解析里有钟点就按钟点排，没有就由后端标【待确认】，前端不会把"第 3-4 节"自动换算成 10:00。
-
-## 5. 原生侧配置（已写好，改平台工程时别丢）
-
-`android/app/src/main/AndroidManifest.xml`：
-
-- `INTERNET`、`POST_NOTIFICATIONS`（安卓 13+ 动态授权）、`RECEIVE_BOOT_COMPLETED`、`VIBRATE`
-- `ScheduledNotificationReceiver`：到点投递通知
-- `ScheduledNotificationBootReceiver`：重启后恢复已排期提醒
-
-`android/app/build.gradle.kts`：
-
-- `isCoreLibraryDesugaringEnabled = true` + `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")`
-  （`flutter_local_notifications` 依赖 `java.time`，低版本安卓必须脱糖）
-
-## 6. 目录
-
-```
-app/
-├── lib/
-│   ├── main.dart                 # 入口：读地址、初始化通知、注入 ApiClient
-│   ├── models/
-│   │   ├── schedule.dart         # Schedule + 类型枚举 + 载荷清洗
-│   │   └── extraction.dart       # 提取结果/校验报告
-│   ├── services/
-│   │   ├── api_client.dart       # 所有接口调用 + 错误归一化
-│   │   ├── cache_service.dart    # 本地缓存
-│   │   ├── notification_service.dart
-│   │   ├── export_service.dart   # ICS 落盘与分享
-│   │   └── settings_service.dart
-│   ├── screens/                  # 日历 / 提取 / 设置（+ 首页承载底部导航）
-│   ├── widgets/                  # 月历网格、日程卡片、编辑弹层
-│   ├── theme/app_theme.dart
-│   └── utils/                    # 格式化、常量
-├── test/schedule_test.dart       # 9 个单元测试
-├── android/                      # 已生成并改好权限/脱糖
-└── pubspec.yaml
-```
-
-## 7. 质量状态
-
-```bash
-flutter analyze   # No issues found!
-flutter test      # 9 passed
-flutter build apk --release   # √ Built ... app-release.apk (55.2MB)
-```
-
-关于 `material.dart`：Flutter 3.50 把 `package:flutter/material.dart` 迁到了
-`package:material_ui/material_ui.dart`，因此每个引入 Material 的文件都会报一条
-`deprecated_member_use`。为兼容 3.27–3.49，本工程继续使用 `material.dart`，
-并在 `analysis_options.yaml` 里忽略这一类弃用告警（附注释说明原因）。
-
-依赖版本说明：`file_picker` 使用 **10.x**。8.x 按 `compileSdk 34` 编译，
-而 `flutter_plugin_android_lifecycle` 要求 36，会直接构建失败——这是本项目构建时踩到并修复的坑。
-
-## 8. 已知限制
-
-- **提醒使用非精确闹钟**（`inexactAllowWhileIdle`）：不需要 `SCHEDULE_EXACT_ALARM` 权限，代价是系统可能延迟几分钟投递。要精确到分钟可改用 `AndroidScheduleMode.exactAllowWhileIdle` 并在 manifest 里加 `SCHEDULE_EXACT_ALARM`。
-- **时区固定 `Asia/Shanghai`**：与后端 `TZ_NAME` 对齐。跨时区使用需接入 `flutter_timezone` 取设备真实时区。
-- **无后台同步**：打开 App 或下拉刷新时才与服务端同步；提醒本身已排进系统，离线也会响。
+- 通知按 Asia/Shanghai 时区排期，使用系统非精确闹钟，实际送达时间可能受系统调度影响。课程提醒覆盖启动或刷新后未来 200 天的课次。
+- 课程调整需手动确认。文本提取使用本地规则，目前不会从群聊通知或截图直接生成调课方案。
+- 两人协作时，每项功能从最新 `main` 新建独立分支。提交并推送自己的分支后，发起 Pull Request，请同伴检查改动和测试结果，再合并到 `main`。

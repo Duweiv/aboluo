@@ -141,24 +141,34 @@ class _CalendarScreenState extends State<CalendarScreen> {
                     children: [
                       Row(
                         children: [
-                          IconButton(
-                            onPressed: () => _changeMonth(-1),
-                            icon: const Icon(Icons.chevron_left),
-                            tooltip: '上个月',
-                          ),
-                          Text(
-                            '${_month.year}年${_month.month}月',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                          Expanded(
+                            child: Row(
+                              children: [
+                                IconButton(
+                                  onPressed: () => _changeMonth(-1),
+                                  icon: const Icon(Icons.chevron_left),
+                                  tooltip: '上个月',
+                                ),
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      '${_month.year}年${_month.month}月',
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  onPressed: () => _changeMonth(1),
+                                  icon: const Icon(Icons.chevron_right),
+                                  tooltip: '下个月',
+                                ),
+                              ],
                             ),
                           ),
-                          IconButton(
-                            onPressed: () => _changeMonth(1),
-                            icon: const Icon(Icons.chevron_right),
-                            tooltip: '下个月',
-                          ),
-                          const Spacer(),
                           TextButton(onPressed: _goToday, child: const Text('今天')),
                         ],
                       ),

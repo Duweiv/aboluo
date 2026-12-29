@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
-import '../models/course.dart';
 import '../models/schedule.dart';
 import '../services/course_store.dart';
 import '../services/local_schedule_store.dart';
@@ -21,13 +20,13 @@ import '../widgets/week_timetable.dart';
 /// 课表页：周课表为主体，导入课表入口在 AppBar 右上角图标，
 /// 点击后以底部弹层完成 选 PDF → 解析核对 → 导入 的完整流程。
 ///
-/// 点空白节次格子可新建课程或日程；课程实体点击后整门课编辑。
+/// 点空白节次格子可新建课程或日程；点课程块时保留具体上课日期和单次调整。
 /// 多选状态由 HomeScreen 持有，与月历页共用同一套选中集合。
 class TimetableScreen extends StatefulWidget {
   const TimetableScreen({
     super.key,
     required this.schedules,
-    required this.courses,
+    required this.courseOccurrences,
     required this.termStart,
     required this.periodMap,
     required this.courseColor,
@@ -43,8 +42,7 @@ class TimetableScreen extends StatefulWidget {
 
   final List<Schedule> schedules;
 
-  /// 课程实体（课表按周次筛选渲染，点课程块整门编辑）
-  final List<Course> courses;
+  final List<Schedule> courseOccurrences;
   final DateTime? termStart;
   final Map<int, (String, String)> periodMap;
   final Color Function(String) courseColor;
@@ -169,21 +167,9 @@ class TimetableScreenState extends State<TimetableScreen> {
     }
   }
 
-  /// 点击课程块：整门课编辑
-  Future<void> _onEditCourse(Course course) async {
-    final periodMap = widget.periodMap;
-    final saved = await CourseFormSheet.show(
-      context,
-      store: widget.courseStore,
-      periodMap: periodMap,
-      course: course,
-    );
-    if (saved == true) await widget.onSaved();
-  }
-
   @override
   Widget build(BuildContext context) {
-    final isEmpty = widget.schedules.isEmpty && widget.courses.isEmpty;
+    final isEmpty = widget.schedules.isEmpty && widget.courseOccurrences.isEmpty;
     return Column(
       children: [
         if (isEmpty)
@@ -199,7 +185,7 @@ class TimetableScreenState extends State<TimetableScreen> {
           child: WeekTimetable(
             key: _weekKey,
             schedules: widget.schedules,
-            courses: widget.courses,
+            courseOccurrences: widget.courseOccurrences,
             termStart: widget.termStart,
             periodMap: widget.periodMap,
             courseColor: widget.courseColor,
@@ -209,7 +195,6 @@ class TimetableScreenState extends State<TimetableScreen> {
             onToggleSelect: widget.onToggleSelect,
             onHeaderChanged: widget.onHeaderChanged,
             onEmptyCellTap: _onEmptyCellTap,
-            onEditCourse: _onEditCourse,
           ),
         ),
       ],

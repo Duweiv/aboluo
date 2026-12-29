@@ -14,6 +14,7 @@ library;
 import 'dart:typed_data';
 
 import '../models/schedule.dart';
+import '../models/course_exception.dart';
 
 const String kProdId = '-//ScheduleExtract//Chinese Schedule Extractor//CN';
 const int _lineLimit = 75; // RFC 5545 规定每行不超过 75 个八位组
@@ -111,6 +112,14 @@ String _duration(int minutes) {
 
 /// 稳定的 UID：同一条日程重复导出时不会在日历里产生重复项。
 String _uid(Schedule schedule) {
+  final week = schedule.courseSourceWeek;
+  if (week != null) {
+    final change = schedule.courseException;
+    final key = change?.kind == CourseExceptionKind.makeup
+        ? 'makeup-${change!.id}'
+        : 'week-$week';
+    return 'course-${-schedule.id}-$key@schedule-extract.local';
+  }
   final created = schedule.createdAt;
   final stamp = created == null
       ? '0'

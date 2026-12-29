@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'course_exception.dart';
+
 /// copyWith 的"未传参"哨兵，用于区分"不修改 notes"与"把 notes 置空"
 const Object _unset = Object();
 
@@ -64,6 +66,8 @@ class Schedule {
     this.sourceFilename,
     this.createdAt,
     this.updatedAt,
+    this.courseSourceWeek,
+    this.courseException,
   });
 
   final int id;
@@ -84,6 +88,10 @@ class Schedule {
   final String? sourceFilename;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+
+  /// 仅虚拟课程实例携带，跨周调课后仍能定位原始课次。普通日程不持久化这些字段。
+  final int? courseSourceWeek;
+  final CourseException? courseException;
 
   /// 时长（分钟）
   int get durationMinutes => endTime.difference(startTime).inMinutes;
@@ -196,6 +204,8 @@ class Schedule {
       sourceFilename: sourceFilename ?? this.sourceFilename,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      courseSourceWeek: courseSourceWeek,
+      courseException: courseException,
     );
   }
 

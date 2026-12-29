@@ -2,11 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../models/course.dart';
 import '../models/schedule.dart';
 import '../services/course_expansion.dart';
 import '../services/period_placement.dart';
-import '../services/weeks.dart';
 import '../theme/app_theme.dart';
 import '../theme/course_colors.dart';
 import '../utils/formatters.dart';
@@ -31,9 +29,8 @@ class WeekHeaderInfo {
 /// 组件整体是一个固定高度的盒子（放进外层滚动列表），横向翻页由
 /// [PageView] 承担，初始页对应"本周所在周"。
 ///
-/// 数据源是两类：真实日程（[schedules]，按日期筛选）与课程实体
-/// （[courses]，按周次筛选后虚拟展开成当天实例）。课程块点击走
-/// [onEditCourse]，空格子点击走 [onEmptyCellTap]。
+/// [courseOccurrences] 与月历共用一份已应用调课、停课、补课的课程实例。
+/// 点击时通过 [onEdit] 回传具体实例，空格子点击走 [onEmptyCellTap]。
 class WeekTimetable extends StatefulWidget {
   const WeekTimetable({
     super.key,
@@ -43,13 +40,12 @@ class WeekTimetable extends StatefulWidget {
     required this.periodMap,
     this.courseColor,
     this.now = DateTime.now,
-    this.courses = const <Course>[],
+    this.courseOccurrences = const <Schedule>[],
     this.selectionMode = false,
     this.selectedIds = const <int>{},
     this.onToggleSelect,
     this.onHeaderChanged,
     this.onEmptyCellTap,
-    this.onEditCourse,
   });
 
   final List<Schedule> schedules;
@@ -58,14 +54,10 @@ class WeekTimetable extends StatefulWidget {
   final Color Function(String)? courseColor;
   final DateTime Function() now;
 
-  /// 课程实体（按所看周的周次筛选后渲染）
-  final List<Course> courses;
+  final List<Schedule> courseOccurrences;
 
   /// 非多选模式下点击课程块的回调
   final ValueChanged<Schedule> onEdit;
-
-  /// 点击课程块上的课程实体时回调（id 为负的虚拟日程）
-  final ValueChanged<Course>? onEditCourse;
 
   /// 多选模式：点击课程块切换选中，而不是打开编辑
   final bool selectionMode;
@@ -172,19 +164,17 @@ class WeekTimetableState extends State<WeekTimetable> {
 
   /// 导入后，如果当前页没有课程，跳到下一周有课的页面；学期结束则看最后一周。
   void showWeekWithCourses() {
-    final termStart = widget.termStart;
-    if (termStart == null || !_pageController.hasClients) return;
-    final weeks = {
-      for (final course in widget.courses) ...course.weeksSpec.weeks,
+    if (!_pageController.hasClients) return;
+    final mondays = {
+      for (final course in widget.courseOccurrences) _mondayOf(course.startTime),
     }.toList()..sort();
-    if (weeks.isEmpty) return;
+    if (mondays.isEmpty) return;
     final shownWeek = _weekStartOf(_currentPage);
-    if (weeks.contains(weekNumberOf(shownWeek, termStart))) return;
-    final nextWeek = weeks.firstWhere(
-      (week) => !weekDate(termStart, week, DateTime.monday).isBefore(shownWeek),
-      orElse: () => weeks.last,
+    final monday = mondays.firstWhere(
+      (date) => !date.isBefore(shownWeek),
+      orElse: () => mondays.last,
     );
-    final monday = weekDate(termStart, nextWeek, DateTime.monday);
+    if (monday == shownWeek) return;
     final base = _weekStartOf(_initialPage);
     final days = DateTime.utc(monday.year, monday.month, monday.day)
         .difference(DateTime.utc(base.year, base.month, base.day))
@@ -219,7 +209,7 @@ class WeekTimetableState extends State<WeekTimetable> {
   Widget build(BuildContext context) {
     final periodMap = widget.periodMap;
     final colorOf = widget.courseColor ?? assignCourseColors([
-      for (final course in widget.courses) course.title,
+      for (final course in widget.courseOccurrences) course.title,
       for (final schedule in widget.schedules) schedule.title,
     ]);
     return Padding(
@@ -318,28 +308,10 @@ class WeekTimetableState extends State<WeekTimetable> {
   ) {
     final weekEnd = weekStart.add(const Duration(days: 7));
     final weekItems = widget.schedules
+        .followedBy(widget.courseOccurrences)
         .where((item) =>
             !item.startTime.isBefore(weekStart) && item.startTime.isBefore(weekEnd))
         .toList();
-
-    // 课程实体：按所看周的周次筛选，虚拟展开成本周各天的上课实例
-    final termStart = widget.termStart;
-    final weekNo = weekNumberOf(weekStart, termStart);
-    final weekCourses = weekNo == null
-        ? const <Course>[]
-        : widget.courses.where((c) => c.weeksSpec.weeks.contains(weekNo)).toList();
-    final courseById = <int, Course>{
-      for (final course in weekCourses) course.id: course,
-    };
-    for (var day = 0; day < 7; day++) {
-      final date = weekStart.add(Duration(days: day));
-      for (final course in weekCourses) {
-        if (course.weekday != day + 1) continue;
-        final occurrence =
-            courseOccurrenceOn(course, date, termStart, periodMap);
-        if (occurrence != null) weekItems.add(occurrence);
-      }
-    }
 
     final placedDays = placeWeek(weekItems, periodMap);
     final rowCount = rowCountFor(periodMap, placedDays.expand((day) => day));
@@ -430,11 +402,6 @@ class WeekTimetableState extends State<WeekTimetable> {
                                     _dismissAddCell();
                                     widget.onEdit(schedule);
                                   },
-                                  onEditCourse: (course) {
-                                    _dismissAddCell();
-                                    widget.onEditCourse?.call(course);
-                                  },
-                                  courseById: courseById,
                                   // WakeUp 式：先点出加号，再点加号打开添加选择
                                   activeAddPeriod: widget.selectionMode ||
                                           _activeAddCell == null ||
@@ -486,6 +453,7 @@ class WeekTimetableState extends State<WeekTimetable> {
                 for (final item in sorted)
                   ListTile(
                     dense: true,
+                    enabled: !widget.selectionMode || item.id > 0,
                     leading: Container(
                       width: 5,
                       height: 30,
@@ -502,39 +470,34 @@ class WeekTimetableState extends State<WeekTimetable> {
                     ),
                     subtitle: Text(
                       [
+                        if (item.courseException != null)
+                          item.courseException!.kind.label,
                         '${Formatters.time(item.startTime)}-${Formatters.time(item.endTime)}',
                         if (item.location != null && item.location!.isNotEmpty)
                           item.location!,
                       ].join(' · '),
                       style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
                     ),
-                    trailing: widget.selectionMode && item.id > 0
-                        ? Icon(
-                            widget.selectedIds.contains(item.id)
-                                ? Icons.check_circle
-                                : Icons.radio_button_unchecked,
-                            size: 18,
-                            color: widget.selectedIds.contains(item.id)
-                                ? AppTheme.primary
-                                : const Color(0xFFC3C9D6),
-                          )
-                        : const Icon(Icons.edit_outlined,
-                            size: 16, color: Color(0xFFC3C9D6)),
+                    trailing: !widget.selectionMode
+                        ? const Icon(Icons.edit_outlined,
+                            size: 16, color: Color(0xFFC3C9D6))
+                        : item.id > 0
+                            ? Icon(
+                                widget.selectedIds.contains(item.id)
+                                    ? Icons.check_circle
+                                    : Icons.radio_button_unchecked,
+                                size: 18,
+                                color: widget.selectedIds.contains(item.id)
+                                    ? AppTheme.primary
+                                    : const Color(0xFFC3C9D6),
+                              )
+                            : null,
                     onTap: () {
-                      if (widget.selectionMode && item.id > 0) {
-                        widget.onToggleSelect?.call(item);
+                      if (widget.selectionMode) {
+                        if (item.id > 0) widget.onToggleSelect?.call(item);
                       } else {
                         Navigator.of(dialogContext).pop();
-                        if (item.id < 0) {
-                          final course = widget.courses
-                              .where((c) => c.id == -item.id)
-                              .toList();
-                          if (course.isNotEmpty) {
-                            widget.onEditCourse?.call(course.first);
-                          }
-                        } else {
-                          widget.onEdit(item);
-                        }
+                        widget.onEdit(item);
                       }
                     },
                   ),
@@ -646,12 +609,10 @@ class _DayColumn extends StatelessWidget {
     required this.selectedIds,
     required this.onToggleSelect,
     required this.onEdit,
-    required this.courseById,
     required this.onShowAggregate,
     required this.onEmptyCellActivate,
     required this.onAddBlockTap,
     this.activeAddPeriod,
-    this.onEditCourse,
     required this.now,
     this.nowLineY,
   });
@@ -666,10 +627,6 @@ class _DayColumn extends StatelessWidget {
   final Set<int> selectedIds;
   final ValueChanged<Schedule>? onToggleSelect;
   final ValueChanged<Schedule> onEdit;
-
-  /// 本页出现的课程实体（虚拟日程 id → 课程），用于把负 id 点击分流到课程编辑
-  final Map<int, Course> courseById;
-  final ValueChanged<Course>? onEditCourse;
 
   /// 当前显示加号块的节次（null = 本列没有加号块）
   final int? activeAddPeriod;
@@ -691,17 +648,10 @@ class _DayColumn extends StatelessWidget {
   double _heightOf(int span) =>
       span * WeekTimetableState.rowHeight + (span - 1) * WeekTimetableState.rowGap;
 
-  /// 点击课程块：课程实体走 [onEditCourse]，多选模式下只切真实日程的选中态
+  /// 多选时只切换真实日程的选中态，平时保持课程实例的日期和调整信息。
   void _handleBlockTap(Schedule schedule) {
-    if (schedule.id < 0) {
-      if (!selectionMode) {
-        final course = courseById[-schedule.id];
-        if (course != null) onEditCourse?.call(course);
-      }
-      return;
-    }
     if (selectionMode) {
-      onToggleSelect?.call(schedule);
+      if (schedule.id > 0) onToggleSelect?.call(schedule);
     } else {
       onEdit(schedule);
     }
@@ -811,6 +761,7 @@ class _DayColumn extends StatelessWidget {
           child: _CollapsedBadge(
             count: cluster.length,
             marked: selectionMode &&
+                cluster.any((c) => c.schedule.id > 0) &&
                 cluster
                     .where((c) => c.schedule.id > 0)
                     .every((c) => selectedIds.contains(c.schedule.id)),
@@ -934,6 +885,7 @@ class _CourseBlock extends StatelessWidget {
   static final _fourCharacters = RegExp(r'^[一-鿿]{4}$');
   static const Color _textColor = Color(0xFF202631);
   static const double _checkIconHeight = 11;
+  static const double _changeLabelHeight = 15;
   static const TextStyle _titleStyle = TextStyle(
     fontSize: 12,
     height: 1.2,
@@ -990,7 +942,9 @@ class _CourseBlock extends StatelessWidget {
     final location = schedule.location?.trim() ?? '';
     final locationText = location.isEmpty ? '地点待确认' : location;
     final parts = _splitLocation(location);
+    final change = schedule.courseException?.kind.label;
     final tone = HSLColor.fromColor(color);
+    final ink = tone.withSaturation(0.50).withLightness(0.23).toColor();
     final accent = courseAccentColor(color, ongoing: ongoing);
     final baseLocationStyle = _locationStyle.copyWith(
       color: tone.withSaturation(0.26).withLightness(0.14).toColor()
@@ -1031,6 +985,7 @@ class _CourseBlock extends StatelessWidget {
                   : baseLocationStyle;
               final gap = constraints.maxHeight > 100 ? 9.0 : 3.0;
               final height = constraints.maxHeight - inset.vertical - gap -
+                  (change != null ? _changeLabelHeight : 0) -
                   (selected ? _checkIconHeight : 0);
               final title = _shortNames[schedule.title] ?? schedule.title;
               final room = parts?.room ?? '';
@@ -1090,6 +1045,36 @@ class _CourseBlock extends StatelessWidget {
                         color: _textColor,
                       ),
                     ),
+                  if (change != null)
+                    SizedBox(
+                      height: _changeLabelHeight,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.7),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 3,
+                              vertical: 1,
+                            ),
+                            child: Text(
+                              width < 24 ? change[0] : change,
+                              semanticsLabel: change,
+                              style: TextStyle(
+                                color: ink,
+                                fontSize: 9.5,
+                                height: 1.1,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (titleLines > 0)
                     ConstrainedBox(
                       constraints: BoxConstraints(
@@ -1103,9 +1088,7 @@ class _CourseBlock extends StatelessWidget {
                         textAlign: TextAlign.center,
                         maxLines: titleLines,
                         overflow: TextOverflow.ellipsis,
-                        style: _titleStyle.copyWith(
-                          color: tone.withSaturation(0.50).withLightness(0.23).toColor(),
-                        ),
+                        style: _titleStyle.copyWith(color: ink),
                       ),
                     ),
                   if (titleLines > 0 && (placeLines > 0 || roomLines > 0))

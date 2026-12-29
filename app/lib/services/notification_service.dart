@@ -34,6 +34,8 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+  // 连续调课或关闭提醒时，上一轮异步排期不能继续写入旧安排。
+  int _revision = 0;
 
   /// 通知插件只接了 Android / iOS；Windows、Web 等平台降级为无操作。
   static bool get _supported =>
@@ -92,10 +94,13 @@ class NotificationService {
   /// 重排全部提醒：先清空，再把未来会触发的提醒逐条排进去
   Future<void> syncAll(List<Schedule> schedules) async {
     if (!_supported) return;
+    final revision = ++_revision;
     await init();
+    if (revision != _revision) return;
     await _plugin.cancelAll();
     final now = DateTime.now();
     for (final schedule in schedules) {
+      if (revision != _revision) return;
       final at = schedule.remindAt;
       if (at == null || !at.isAfter(now)) continue;
       await _schedule(schedule, at);
@@ -118,11 +123,7 @@ class NotificationService {
     await _plugin.cancel(id);
   }
 
-  Future<void> cancelAll() async {
-    if (!_supported) return;
-    await init();
-    await _plugin.cancelAll();
-  }
+  Future<void> cancelAll() => syncAll(const []);
 
   Future<void> _schedule(Schedule schedule, DateTime at) async {
     final body = StringBuffer();

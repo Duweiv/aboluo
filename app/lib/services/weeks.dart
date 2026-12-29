@@ -176,8 +176,8 @@ DateTime weekDate(DateTime termStart, int week, int weekday) {
   return DateTime(
     termStart.year,
     termStart.month,
-    termStart.day,
-  ).add(Duration(days: (week - 1) * 7 + (weekday - 1)));
+    termStart.day + (week - 1) * 7 + weekday - 1,
+  );
 }
 
 /// 展开成具体日期列表；缺少基准日期或星期时返回 `([], 提示)`，绝不猜测。

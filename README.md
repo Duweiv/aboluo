@@ -2,7 +2,9 @@
 
 把一段杂乱的文字（课程表、作业通知、会议安排）变成结构化日程，并在**网页**和**安卓 App** 两端管理、提醒、导出。
 
-三端共用一套接口：**FastAPI 后端** 负责提取与存储，**Vue + FullCalendar** 负责桌面/移动浏览器，**Flutter** 负责安卓原生体验（文件选择、系统通知、离线缓存）。
+**安卓 App** 使用 Flutter 和本机 SQLite，可独立离线运行，支持单次调课、停课、补课与冲突提示。详见 [安卓使用与迁移说明](app/README.md)。
+
+**网页端** 使用 Vue + FullCalendar，由 FastAPI 后端负责提取与存储。以下流程图展示网页端的数据流。
 
 ```
              ┌──────────────────────────┐
@@ -24,8 +26,8 @@
       /api/schedules CRUD      /api/schedules/export.ics
                 │                    │
         ┌───────▼────────┐    ┌──────▼───────┐
-        │ Vue 网页端      │    │ Flutter App  │
-        │ FullCalendar    │    │ 月历+通知+缓存│
+        │ Vue 网页端      │    │ ICS 日历文件  │
+        │ FullCalendar    │    │ 下载与导入    │
         └────────────────┘    └──────────────┘
 ```
 
@@ -41,13 +43,13 @@
 | 拖拽改时间 | ✅ 拖拽 + 拉伸 | 通过编辑弹层 | `PATCH` 局部更新 |
 | 提醒开关与提前量 | ✅ 浏览器通知 | ✅ 系统本地通知 | 字段存储 + `remind_at` |
 | ICS 导出 | ✅ 下载 | ✅ 落盘 + 系统分享 | RFC 5545 生成 |
-| 离线可用 | 浏览器缓存（只读） | ✅ 本地缓存 + 已排期通知 | — |
+| 离线可用 | 浏览器缓存（只读） | ✅ 本地 SQLite 读写和系统提醒 | — |
 | JSON 校验 | ✅ 保存前校验 | ✅ 保存前校验 | ✅ `/api/schedules/validate` |
 | 无 API Key 也能用 | ✅ | ✅ | ✅ 规则引擎兜底 |
 
 ## 二、快速开始
 
-### 1) 后端（必须先启动）
+### 1) 后端（网页端需要）
 
 ```bash
 cd backend
@@ -84,9 +86,7 @@ flutter pub get
 flutter run                 # 需 JDK 17 + Android SDK
 ```
 
-App 内「设置 → 后端地址」：
-- 模拟器：`http://10.0.2.2:8000`（默认）
-- 真机：`http://<电脑局域网IP>:8000`，或 `adb reverse tcp:8000 tcp:8000` 后用 `http://127.0.0.1:8000`
+安卓端可以直接从这一步开始。首次导入课表时确认开学日期。点按一节课，选择「调整本次课程」，即可单独调整本周安排。可在「更多操作 → 课程调整记录」中撤销。
 
 打包：`flutter build apk --release` → `build/app/outputs/flutter-apk/app-release.apk`。
 
@@ -148,7 +148,7 @@ LLM_MODEL=deepseek-chat
 - **时间不猜**：课表只标了节次（第 3-4 节）时，`start_time/end_time` 返回 `null` 并标记待确认，除非调用方传入 `period_map`（节次→钟点对照）；
 - **周次不猜**：只解析成 `week_start/week_end/week_parity`，换算公历日期必须有"第 1 周起始日期"，缺了就返回 `week_date` 提示而不是编日期。
 
-网页端与 App 端的行为一致：
+安卓端默认打开按节次排列的周课表，使用内置作息或自定义节次时间。网页端使用以下展示和导入规则。
 
 - 顶部「月历 / 课表」切换；`?view=timetable` 可直接打开课表视图；
 - 课表行**由数据中的实际时段生成**，不做节次对齐；
@@ -158,7 +158,7 @@ LLM_MODEL=deepseek-chat
 - 多选 → 全选/取消全选 → 批量删除（`POST /api/schedules/bulk-delete`）；
 - 学期设置里填"第 1 周的周一"，未填时所有周次日期显示【待确认】。
 
-### 时间怎么补齐
+### 网页端如何补齐时间
 
 课表 PDF 里只有"第 3-4 节"，没有钟点，所以时间必须由**你学校的作息表**提供，程序不猜。三步：
 
@@ -182,7 +182,6 @@ LLM_MODEL=deepseek-chat
   之后每个请求都带 `X-Owner-Key` 头；后端按它过滤/写入，彼此看不到对方的日程；
 - 学期设置（第 1 周起始日期、节次时间对照）也按空间码各存各的——锚点属于个人输入；
 - 点顶栏「**空间码**」可以看到并复制自己的码；换手机/换浏览器/清缓存前先存下来，填回去即可找回；
-- App 端在「设置 → 空间码」填同一串码，就能和网页看到同一份数据；
 - 不带头 = `default` 空间，兼容早期没配过空间码的客户端与单元测试；
 - 码的格式限 `[A-Za-z0-9_-]{4,64}`，非法直接 400，不会把奇怪字符串写进归属字段。
 
@@ -296,7 +295,7 @@ LLM_MODEL=deepseek-chat
 * 退出后回到匿名空间码范围，令牌从 `localStorage['schedule.authToken']` 删除；
 * 令牌失效或被注销时，只有**确实带了令牌**的那次请求收到 401 才会清令牌——输错密码不会把已登录状态踢掉。
 
-> Flutter App 目前没有管理员入口，仍走空间码（匿名）这条路；需要的话按同样的接口接。
+> 上述账号与空间码适用于网页端。Flutter App 的日程与课表保存在本机。
 
 ### 管理员「账号管理」面板
 
@@ -393,11 +392,11 @@ curl.exe -sS http://127.0.0.1:8000/api/admin/stats -H "Authorization: Bearer <to
 | 管理面板接口（Node 直跑客户端封装） | 26/26 通过：6 个管理接口对普通用户全部 403 且文案只有「权限不足」、非法请求体同样先 403、越权请求无副作用、自我保护 409、改角色/禁用/改密后旧令牌失效、删除后 404、真实数据仍 217 条 |
 | 网页端渲染校验（无头 Edge） | 新 bundle 生效，「登录」按钮渲染，空间码入口保留 |
 | Flutter 静态检查 | `flutter analyze` → **No issues found** |
-| Flutter 单元测试 | `flutter test` → **9 passed** |
-| 安卓 APK 构建 | `flutter build apk --debug` / `--release` 均成功；release 包 55.2 MB |
+| Flutter 单元及组件测试 | `flutter test` → **120 passed** |
+| 安卓 APK 构建 | 调试包和 ARM64 release 试用包构建成功 |
 | APK 产物核验（aapt2） | 包名 `com.example.schedule_extract_app`，application-label `文本日程`，minSdk 24 / targetSdk 36 / compileSdk 36，含 `INTERNET`、`POST_NOTIFICATIONS`、`RECEIVE_BOOT_COMPLETED`、`VIBRATE` 与两个通知 receiver |
 
-构建产物：`dist/schedule-extract-release.apk`（脚本/安装包，非源码，已在 `.gitignore` 中排除）。
+本地 APK 构建产物位于 `app/build/app/outputs/flutter-apk/`，已在 `.gitignore` 中排除。
 注意该包使用 Flutter 模板的 debug 签名，仅供安装验证，正式发布需自签。
 
 ## 七、目录结构
@@ -436,7 +435,6 @@ schedule-extract/
 | [fullcalendar/fullcalendar](https://github.com/fullcalendar/fullcalendar) | MIT | 日历视图与拖拽/拉伸交互；注意其 Vue 适配器**只接受 `options` 一个 prop**，`events` 必须放进 `options` |
 | [adamgibbons/ics](https://github.com/adamgibbons/ics) | ISC | 参考其 ICS 属性组合与 `VALARM` 写法；本项目按 RFC 5545 用 Python 重写，未复制代码 |
 | [ics-py/ics-py](https://github.com/ics-py/ics-py) | Apache-2.0 | 参考其 75 octet 折行与文本转义的实现思路 |
-| [dart-lang/http](https://github.com/dart-lang/http) | BSD-3-Clause | Flutter 网络层 |
 | [MaikuB/flutter_local_notifications](https://github.com/MaikuB/flutter_local_notifications) | BSD-3-Clause | 本地通知；`zonedSchedule` 的必需参数、manifest 里两个 receiver 的写法参考其文档 |
 | [miguelpruivo/flutter_file_picker](https://github.com/miguelpruivo/flutter_file_picker) | MIT | 安卓本地文件选择（`withData: true` 直接拿字节） |
 | [fluttercommunity/plus_plugins](https://github.com/fluttercommunity/plus_plugins) | BSD-3-Clause | `share_plus` 分享导出的 `.ics` |
@@ -451,11 +449,8 @@ schedule-extract/
 **Q：提取不到任何日程？**
 文本里至少要有一个日期或时间词（`周一`、`11月20日`、`10:00`、`截止`）。规则引擎对格式要求比大模型严格，配 `LLM_API_KEY` 后成功率会明显提高。
 
-**Q：真机连不上后端？**
-① 后端启动加 `--host 0.0.0.0`；② 电脑防火墙放行 8000；③ 手机与电脑同一 Wi-Fi；④ App 里填电脑局域网 IP 而非 `127.0.0.1`。
-
 **Q：网页端改完时间，App 里没变？**
-两端都读同一个后端，App 需要下拉刷新（或重进页面）才会重新拉取并重排提醒。
+安卓 App 使用独立的本地数据库。网页端调整不会同步到手机，手机上可点按对应课程直接修改。
 
 **Q：导出的 ICS 导入日历时间偏移？**
 后端输出的是 floating local time（无 `Z`），系统按本机时区解释。若你的日历客户端强制 UTC，请在客户端侧确认时区设置，或在后端把 `TZ_NAME` 调成你的时区后重新导出。

@@ -114,7 +114,13 @@ class ScheduleTile extends StatelessWidget {
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        _Pill(text: schedule.type.label, color: _accent),
+                        _Pill(
+                          text: schedule.courseException?.kind.label ??
+                              schedule.type.label,
+                          color: schedule.courseException == null
+                              ? _accent
+                              : AppTheme.primary,
+                        ),
                         if (schedule.location != null && schedule.location!.isNotEmpty)
                           Row(
                             mainAxisSize: MainAxisSize.min,
@@ -122,8 +128,7 @@ class ScheduleTile extends StatelessWidget {
                               const Icon(Icons.place_outlined,
                                   size: 12, color: AppTheme.textMuted),
                               const SizedBox(width: 2),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(maxWidth: 130),
+                              Flexible(
                                 child: Text(
                                   schedule.location!,
                                   maxLines: 1,
@@ -154,13 +159,13 @@ class ScheduleTile extends StatelessWidget {
                 ),
               ),
               // 尾部状态：已过期的日程标「已结束」，课名保持正常显示
-              if (selectionMode)
+              if (selectionMode && schedule.id > 0)
                 Icon(
                   selected ? Icons.check_circle : Icons.radio_button_unchecked,
                   size: 20,
                   color: selected ? AppTheme.primary : const Color(0xFFC3C9D6),
                 )
-              else
+              else if (!selectionMode)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
